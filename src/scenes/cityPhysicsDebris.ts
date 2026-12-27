@@ -286,6 +286,35 @@ export class CityPhysicsDebris {
     this.flashGlow = Math.max(this.flashGlow, 0.45);
   }
 
+  /**
+   * Knocks down waterfront & avenue buildings as the curling 3D mega-tsunami wave wall
+   * sweeps inland (-X direction) from the coast.
+   */
+  public triggerTsunamiWash(waveFrontX: number, strength: number): void {
+    const clampedStrength = THREE.MathUtils.clamp(strength, 0.4, 2.2);
+    for (let i = 0; i < this.buildings.length; i++) {
+      const b = this.buildings[i];
+      if (b.status === 'collapsed') continue;
+      if (b.baseX >= waveFrontX - 2.0 && b.baseX <= waveFrontX + 4.5) {
+        const localImpact = clampedStrength * (0.95 + Math.random() * 0.45);
+        this.applyBlastToBuilding(b, -1.0, (Math.random() - 0.5) * 0.2, localImpact, false);
+        // White sea-foam mist & debris wash
+        for (let k = 0; k < 2; k++) {
+          this.spawnSmoke(
+            b.baseX,
+            1.0 + Math.random() * 3.5,
+            b.baseZ,
+            -12 - Math.random() * 14,
+            2.2 + Math.random() * 4.0,
+            (Math.random() - 0.5) * 5.0,
+            2.8 + Math.random() * 2.5,
+            0xe0f2fe
+          );
+        }
+      }
+    }
+  }
+
   public update(dt: number): void {
     if (dt <= 0) return;
     const stepDt = Math.min(dt, 0.05);

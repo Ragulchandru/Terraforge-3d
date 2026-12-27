@@ -39,6 +39,16 @@ export type RotationPresetId =
   | 'tidally_locked'
   | 'hyper_spin';
 
+export interface PlanetLandmark {
+  id: string;
+  planetId: 'mars' | 'moon' | 'lava';
+  name: string;
+  featureType: string;
+  lat: number;
+  lon: number;
+  description: string;
+}
+
 export interface CityTarget {
   id: string;
   name: string;
@@ -138,6 +148,8 @@ export interface V2HUDState extends Omit<SimulationHUDState, 'cameraMode'> {
   autoDirectorShotLabel: string;
   rocheProgress: number; // 0..1
   customVideoName: string | null;
+  sunAngleDeg: number; // 0..360 directional daylight/night angle
+  reelsGuideEnabled: boolean; // 9:16 vertical Reels/Shorts framing overlay
 }
 
 export interface SimulationEventMap {

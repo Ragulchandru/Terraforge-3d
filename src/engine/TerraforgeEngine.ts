@@ -22,6 +22,7 @@ import {
   createPostProcessingPipeline,
 } from '../rendering/postProcessingConfig';
 import { CityImpactStage } from '../scenes/CityImpactStage';
+import { NonEarthPlanetId, PlanetarySurfaceStage } from '../scenes/PlanetarySurfaceStage';
 import { ATMOSPHERE_FRAGMENT_SHADER, ATMOSPHERE_VERTEX_SHADER } from '../shaders/atmosphereShader';
 import { CLOUD_FRAGMENT_SHADER, CLOUD_VERTEX_SHADER } from '../shaders/cloudShader';
 import { CentrifugalBreakupSystem } from '../shaders/earthDeformationShader';
@@ -118,8 +119,9 @@ export class TerraforgeEngine {
   private vfx: ImpactVFXSystem;
   public audio: ProceduralAudioEngine;
 
-  // Dual-scale 3D City Stage & Cinematic Camera Director
+  // Dual-scale 3D City Stage & Non-Earth Planetary Surface Stage
   private cityStage: CityImpactStage;
+  private planetaryStage: PlanetarySurfaceStage;
   private cameraDirector: CinematicCameraDirector;
 
   // Rotation & Climate Lab
@@ -139,7 +141,8 @@ export class TerraforgeEngine {
   private lastPipRenderMs = 0;
 
   // State
-  private sunDir = new THREE.Vector3(0.85, 0.25, 0.48).normalize();
+  private sunAngleDeg = 12;
+  private sunDir = new THREE.Vector3(0.45, 0.32, 0.84).normalize();
   private planetConfig: PlanetConfig = PLANET_PRESETS.earth;
   private currentParams: V2ImpactParameters;
   private currentMetrics: ExoticImpactMetrics;
@@ -150,8 +153,10 @@ export class TerraforgeEngine {
   private paused = false;
   private simTimeSec = 0;
   private cloudOffset = 0;
-  private planetRotation = -1.65;
+  // Orient India (+78E) cleanly facing +Z camera in sunlit daylight
+  private planetRotation = -2.93;
   private customVideoName: string | null = null;
+  private reelsGuideEnabled = false;
 
   private impactCount = 0;
   private globalAshIndex = 0;
@@ -248,11 +253,13 @@ export class TerraforgeEngine {
     });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAPS[this.qualityTier]));
     this.renderer.setSize(width, height);
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     container.appendChild(this.renderer.domElement);
 
     this.scene = new THREE.Scene();
     this.camera = new THREE.PerspectiveCamera(42, width / height, 0.01, 200);
-    this.camera.position.set(0.35, 0.85, 2.85);
+    this.camera.position.set(0.18, 0.42, 2.75);
 
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
@@ -291,11 +298,13 @@ export class TerraforgeEngine {
     this.vfx = new ImpactVFXSystem();
     this.audio = new ProceduralAudioEngine();
 
-    // Dual-scale 3D city stage & cinematic camera director
+    // Dual-scale 3D city stage & non-Earth planetary surface stage
     this.cityStage = new CityImpactStage();
+    this.cityStage.initEnvironmentReflections(this.renderer);
     if (initialParams.selectedCity) {
       this.cityStage.applyCityTarget(initialParams.selectedCity);
     }
+    this.planetaryStage = new PlanetarySurfaceStage(this.earthTextures.dayAlbedo);
     this.cameraDirector = new CinematicCameraDirector();
 
     // Rotation & climate lab subsystems
@@ -374,6 +383,7 @@ export class TerraforgeEngine {
     this.planetGroup.add(this.trajectoryLine);
 
     this.subscribeEventBus();
+    this.setSunAngleDeg(this.sunAngleDeg);
     this.updateReticleAndTrajectory();
     this.applyPlanetPreset(this.planetConfig);
 
@@ -387,16 +397,38 @@ export class TerraforgeEngine {
     this.startLoop();
   }
 
+  private getActiveSurfaceStage(): CityImpactStage | PlanetarySurfaceStage {
+    return this.planetConfig.id === 'earth' ? this.cityStage : this.planetaryStage;
+  }
+
   private subscribeEventBus(): void {
     this.eventBus.on('impact:detonate', (ev) => {
       if (!ev.isRocheFragment) {
         this.cameraDirector.onImpactDetonated();
       }
-      this.cityStage.triggerImpact(ev.shockwaveStrength, ev.energyMegatons, ev.impactorClass);
+      if (this.planetConfig.id === 'earth') {
+        const isOcean = this.currentMetrics.targetTerrain === 'OCEAN';
+        this.cityStage.triggerImpact(
+          ev.shockwaveStrength,
+          ev.energyMegatons,
+          ev.impactorClass,
+          isOcean
+        );
+      } else {
+        this.planetaryStage.triggerImpact(
+          ev.shockwaveStrength,
+          ev.energyMegatons,
+          ev.impactorClass
+        );
+      }
     });
 
     this.eventBus.on('city:inertial_blast', (ev) => {
-      this.cityStage.triggerSuddenStopBlast(ev.windSpeedKmh, ev.intensity);
+      if (this.planetConfig.id === 'earth') {
+        this.cityStage.triggerSuddenStopBlast(ev.windSpeedKmh, ev.intensity);
+      } else {
+        this.planetaryStage.triggerSuddenStopBlast(ev.windSpeedKmh, ev.intensity);
+      }
       if (!this.suddenStopBlastAnnounced) {
         this.suddenStopBlastAnnounced = true;
         this.cameraDirector.onSuddenStopTriggered();
@@ -531,6 +563,14 @@ export class TerraforgeEngine {
     this.bordersOverlay.setVisible(this.bordersEnabled && isEarth);
     this.cityPinsOverlay.setVisible(isEarth);
     this.windStreaks.group.visible = isEarth;
+    this.solver.setOceanMaskTexture(isEarth ? this.earthTextures.oceanMask : null);
+
+    if (!isEarth) {
+      this.planetaryStage.setPlanetType(
+        cfg.id as NonEarthPlanetId,
+        this.earthTextures.dayAlbedo
+      );
+    }
   }
 
   private updateReticleAndTrajectory(): void {
@@ -823,6 +863,18 @@ export class TerraforgeEngine {
     this.eventBus.emit('camera:mode_change', { mode, previousMode: prev });
   }
 
+  public setSunAngleDeg(deg: number): void {
+    const wrapped = ((deg % 360) + 360) % 360;
+    this.sunAngleDeg = wrapped;
+    const rad = (wrapped * Math.PI) / 180;
+    // sunAngleDeg = 0 puts bright daylight directly on camera-facing (+Z/+X) hemisphere
+    this.sunDir.set(Math.sin(rad + 0.42) * 0.94, 0.34, Math.cos(rad + 0.42) * 0.94).normalize();
+  }
+
+  public setReelsGuideEnabled(enabled: boolean): void {
+    this.reelsGuideEnabled = enabled;
+  }
+
   public setLabMode(mode: LabMode): void {
     this.labMode = mode;
   }
@@ -911,6 +963,7 @@ export class TerraforgeEngine {
     this.rocheSystem.reset();
     this.vfx.reset();
     this.cityStage.reset();
+    this.planetaryStage.reset();
     this.rotationLab.reset();
     this.windStreaks.reset();
     this.breakupDebris.reset();
@@ -1100,16 +1153,17 @@ export class TerraforgeEngine {
     const ctx2d = this.pipTargetCanvas.getContext('2d');
     if (!ctx2d || !this.pipTempCtx || !this.pipTempCanvas || !this.pipImageData) return;
 
+    const activeSurfaceStage = this.getActiveSurfaceStage();
     this.cameraDirector.applyToPipCamera(
       this.pipCamera,
       this.pipMode,
-      this.cityStage,
+      activeSurfaceStage,
       this.simTimeSec
     );
 
     const prevTarget = this.renderer.getRenderTarget();
     this.renderer.setRenderTarget(this.pipRT);
-    this.renderer.render(this.cityStage.scene, this.pipCamera);
+    this.renderer.render(activeSurfaceStage.scene, this.pipCamera);
     this.renderer.readRenderTargetPixels(
       this.pipRT,
       0,
@@ -1228,7 +1282,8 @@ export class TerraforgeEngine {
       this.windStreaks.update(simDt, this.simTimeSec, rotState);
       this.breakupDebris.update(simDt, this.simTimeSec, rotState);
       this.cityPinsOverlay.update(this.simTimeSec);
-      this.cityStage.update(simDt, this.simTimeSec, this.globalAshIndex);
+      const activeSurfaceStage = this.getActiveSurfaceStage();
+      activeSurfaceStage.update(simDt, this.simTimeSec, this.globalAshIndex);
 
       // Decay flashes, shake & chromatic aberration
       this.flashBoost = Math.max(0, this.flashBoost - baseDt * 1.8);
@@ -1309,19 +1364,19 @@ export class TerraforgeEngine {
         planetGroup: this.planetGroup,
         targetLat: this.currentParams.targetLat,
         targetLon: this.currentParams.targetLon,
-        cityStage: this.cityStage,
+        cityStage: activeSurfaceStage,
         impactorFlight: flightSnap,
         shakeIntensity: this.shakeIntensity,
       });
 
-      // Switch active RenderPass scene cleanly between Space Globe & 3D City Stage
+      // Switch active RenderPass scene cleanly between Space Globe & active 3D Surface Stage
       this.renderPass.scene =
-        camRes.activeStage === 'city' ? this.cityStage.scene : this.scene;
+        camRes.activeStage === 'city' ? activeSurfaceStage.scene : this.scene;
 
       // Dynamic exposure auto-adaptation & bloom control (no impact whiteout!)
       const activeFlash =
         camRes.activeStage === 'city'
-          ? Math.max(this.flashBoost, this.cityStage.getFlashBoost())
+          ? Math.max(this.flashBoost, activeSurfaceStage.getFlashBoost())
           : this.flashBoost;
       const activeGlowEnergy =
         this.magmaHeatTimer > 0
@@ -1375,6 +1430,8 @@ export class TerraforgeEngine {
           autoDirectorShotLabel: camRes.autoDirectorShotLabel,
           rocheProgress: this.rocheSystem.getProgress(),
           customVideoName: this.customVideoName,
+          sunAngleDeg: this.sunAngleDeg,
+          reelsGuideEnabled: this.reelsGuideEnabled,
         });
       }
     };
@@ -1400,6 +1457,7 @@ export class TerraforgeEngine {
     this.rocheSystem.dispose();
     this.vfx.dispose();
     this.cityStage.dispose();
+    this.planetaryStage.dispose();
     this.windStreaks.dispose();
     this.breakupDebris.dispose();
     this.bordersOverlay.dispose();

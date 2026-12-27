@@ -96,7 +96,7 @@ void main() {
       cUV.x += sin(dir.y * 16.0 - uTime * 0.8) * cori;
     }
     float texC = textureGrad(uCloudsTex, cUV, dxC, dyC).r;
-    baseCloud = smoothstep(0.12, 0.85, texC);
+    baseCloud = smoothstep(0.28, 0.88, texC);
     cloudDetail = texC * 0.4;
   } else {
     float n = fbm(cd * 3.1 + vec3(0.0, uTime * 0.003, 0.0), 3);
@@ -134,7 +134,7 @@ void main() {
   vec3 machGlow = vec3(1.0, 0.82, 0.58) * machCollar * 1.15;
 
   vec3 finalCol = cloudColor * (0.025 + day * 0.88) + magmaUnderlight + machGlow;
-  float alpha = clamp(density * 0.76, 0.0, 0.92);
+  float alpha = clamp(density * 0.58, 0.0, 0.74);
 
   gl_FragColor = vec4(finalCol, alpha);
 }

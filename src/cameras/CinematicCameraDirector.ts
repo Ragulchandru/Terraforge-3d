@@ -1,8 +1,14 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { latLonToDir } from '../physics/terrainSampler';
-import { CityImpactStage } from '../scenes/CityImpactStage';
+import type { CameraPose } from '../scenes/CityImpactStage';
 import { CameraMode, ImpactorClass } from '../types/v2Contracts';
+
+export interface SurfaceStageLike {
+  getStreetPovPose(): CameraPose;
+  getDronePose(timeSec: number): CameraPose;
+  getActiveShakeIntensity(): number;
+}
 
 export interface ImpactorFlightSnapshot {
   active: boolean;
@@ -19,7 +25,7 @@ export interface CameraDirectorContext {
   planetGroup: THREE.Group;
   targetLat: number;
   targetLon: number;
-  cityStage: CityImpactStage;
+  cityStage: SurfaceStageLike;
   impactorFlight?: ImpactorFlightSnapshot | null;
   shakeIntensity?: number;
 }
@@ -424,7 +430,7 @@ export class CinematicCameraDirector {
   public applyToPipCamera(
     pipCamera: THREE.PerspectiveCamera,
     pipMode: 'street_pov' | 'drone',
-    cityStage: CityImpactStage,
+    cityStage: SurfaceStageLike,
     timeSec: number
   ): void {
     const pose =

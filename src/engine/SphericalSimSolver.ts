@@ -95,6 +95,8 @@ export class SphericalSimSolver {
       uniforms: {
         uPrevWave: { value: null },
         uPrevCrust: { value: null },
+        uOceanMaskTex: { value: null },
+        uUseOceanMaskTex: { value: 0.0 },
         uDt: { value: 0.016 },
         uClear: { value: 0.0 },
         uHasOcean: { value: 1.0 },
@@ -149,6 +151,11 @@ export class SphericalSimSolver {
     this.crustB = this.makeRT();
     this.waveA = this.makeRT();
     this.waveB = this.makeRT();
+  }
+
+  public setOceanMaskTexture(tex: THREE.Texture | null): void {
+    this.waveMat.uniforms.uOceanMaskTex.value = tex;
+    this.waveMat.uniforms.uUseOceanMaskTex.value = tex ? 1.0 : 0.0;
   }
 
   public setQuality(quality: QualityTier): void {

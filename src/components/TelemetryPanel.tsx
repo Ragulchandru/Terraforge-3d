@@ -40,7 +40,7 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
       <button
         onClick={onToggleCollapse}
         title="Expand Scientific Telemetry"
-        className="fixed right-4 top-20 z-20 flex items-center gap-1.5 rounded-xl border border-slate-700/60 bg-slate-950/75 px-3 py-2 text-xs font-medium text-slate-200 backdrop-blur-xl transition hover:border-sky-500/60 hover:text-sky-300"
+        className="fixed right-3 top-16 z-20 flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 backdrop-blur-xl transition hover:border-sky-400/50 hover:text-sky-300"
       >
         <ChevronLeft className="h-3.5 w-3.5" />
         <span>TELEMETRY</span>
@@ -50,15 +50,15 @@ export const TelemetryPanel: React.FC<TelemetryPanelProps> = ({
   }
 
   return (
-    <aside className="fixed right-4 top-20 z-20 flex max-h-[calc(100vh-165px)] w-[328px] flex-col rounded-2xl border border-slate-700/50 bg-slate-950/72 shadow-2xl shadow-black/60 backdrop-blur-xl">
+    <aside className="fixed right-3 top-16 z-20 flex max-h-[calc(100vh-140px)] w-[252px] flex-col rounded-2xl border border-white/10 bg-slate-950/58 shadow-2xl shadow-black/50 backdrop-blur-xl">
       {/* Header */}
-      <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3">
+      <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
         <div className="flex items-center gap-2">
-          <div className="flex h-6 w-6 items-center justify-center rounded-lg bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
-            <Activity className="h-3.5 w-3.5" />
+          <div className="flex h-5 w-5 items-center justify-center rounded-md bg-sky-500/15 text-sky-400 ring-1 ring-sky-500/30">
+            <Activity className="h-3 w-3" />
           </div>
-          <span className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
-            Astrophysics Telemetry
+          <span className="text-[11px] font-semibold tracking-wider text-slate-200 uppercase">
+            Telemetry
           </span>
         </div>
         <button

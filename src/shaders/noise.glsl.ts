@@ -98,20 +98,20 @@ float ridgedFbm(vec3 p, int octaves) {
   return sum;
 }
 
-// Convert unit sphere normal (Y-up) to equirectangular UV in [0, 1]^2
+// Convert unit sphere normal (Y-up, right-handed eastward CCW) to equirectangular UV in [0, 1]^2
 vec2 dirToEquirectUV(vec3 dir) {
   vec3 d = normalize(dir);
-  float u = atan(d.z, d.x) / TWO_PI + 0.5;
+  float u = atan(-d.z, d.x) / TWO_PI + 0.5;
   float v = asin(clamp(d.y, -1.0, 1.0)) / PI + 0.5;
   return vec2(u, v);
 }
 
-// Convert equirectangular UV in [0, 1]^2 to unit sphere normal (Y-up)
+// Convert equirectangular UV in [0, 1]^2 to unit sphere normal (Y-up, right-handed eastward CCW)
 vec3 equirectUVToDir(vec2 uv) {
   float lon = (uv.x - 0.5) * TWO_PI;
   float lat = (uv.y - 0.5) * PI;
   float cosLat = cos(lat);
-  return vec3(cosLat * cos(lon), sin(lat), cosLat * sin(lon));
+  return vec3(cosLat * cos(lon), sin(lat), -cosLat * sin(lon));
 }
 
 // Physical blackbody Kelvin to linear RGB approximation (1000K - 12000K)

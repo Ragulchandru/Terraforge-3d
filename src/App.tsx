@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { MissionControlV2, MissionControlV2HoverInfo } from './components/MissionControlV2';
 import { FAMOUS_SCENARIOS } from './config/presets';
-import { WORLD_CITIES } from './earth/cityDatabase';
+import { PLANET_LANDMARKS, WORLD_CITIES } from './earth/cityDatabase';
 import { TerraforgeEngine } from './engine/TerraforgeEngine';
 import {
   computeExoticImpactMetrics,
@@ -14,6 +14,7 @@ import {
   DEFAULT_ROTATION_LAB_STATE,
   LabMode,
   PipViewMode,
+  PlanetLandmark,
   RotationPresetId,
   V2HUDState,
   V2ImpactParameters,
@@ -68,6 +69,8 @@ const INITIAL_HUD: V2HUDState = {
   autoDirectorShotLabel: 'Space Orbit',
   rocheProgress: 0,
   customVideoName: null,
+  sunAngleDeg: 12,
+  reelsGuideEnabled: false,
 };
 
 export default function App() {
@@ -128,6 +131,23 @@ export default function App() {
 
   const handleChangeParams = useCallback((next: V2ImpactParameters) => {
     setParams((prev) => {
+      if (next.planetId !== prev.planetId && next.planetId !== 'earth') {
+        const firstLandmark = PLANET_LANDMARKS[next.planetId][0];
+        return {
+          ...next,
+          targetLat: firstLandmark.lat,
+          targetLon: firstLandmark.lon,
+          selectedCity: null,
+        };
+      }
+      if (next.planetId !== prev.planetId && next.planetId === 'earth') {
+        return {
+          ...next,
+          targetLat: DEFAULT_CITY ? DEFAULT_CITY.lat : next.targetLat,
+          targetLon: DEFAULT_CITY ? DEFAULT_CITY.lon : next.targetLon,
+          selectedCity: DEFAULT_CITY,
+        };
+      }
       if (
         next.impactorClass !== prev.impactorClass ||
         next.kineticSubType !== prev.kineticSubType
@@ -161,6 +181,29 @@ export default function App() {
       targetLon: city.lon,
       selectedCity: city,
     }));
+  }, []);
+
+  const handleSelectLandmark = useCallback((lm: PlanetLandmark) => {
+    setParams((prev) => ({
+      ...prev,
+      planetId: lm.planetId,
+      targetLat: lm.lat,
+      targetLon: lm.lon,
+      selectedCity: null,
+    }));
+  }, []);
+
+  const handleChangeSunAngle = useCallback((deg: number) => {
+    engineRef.current?.setSunAngleDeg(deg);
+    setHud((prev) => ({ ...prev, sunAngleDeg: deg }));
+  }, []);
+
+  const handleToggleReelsGuide = useCallback(() => {
+    setHud((prev) => {
+      const next = !prev.reelsGuideEnabled;
+      engineRef.current?.setReelsGuideEnabled(next);
+      return { ...prev, reelsGuideEnabled: next };
+    });
   }, []);
 
   const handleToggleBorders = useCallback(() => {
@@ -292,6 +335,11 @@ export default function App() {
     [hud, hudHidden]
   );
 
+  const activeLandmarks = useMemo(
+    () => (params.planetId === 'earth' ? [] : PLANET_LANDMARKS[params.planetId]),
+    [params.planetId]
+  );
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-black">
       {/* Fullscreen WebGL2 Viewport */}
@@ -302,6 +350,7 @@ export default function App() {
         metrics={metrics}
         hud={effectiveHud}
         cities={WORLD_CITIES}
+        landmarks={activeLandmarks}
         hoverInfo={hoverInfo}
         pipCanvasRef={pipCanvasRef}
         syncPlaySignal={syncPlaySignal}
@@ -309,6 +358,7 @@ export default function App() {
         onChangeParams={handleChangeParams}
         onSelectScenario={handleSelectScenario}
         onSelectCity={handleSelectCity}
+        onSelectLandmark={handleSelectLandmark}
         onToggleBorders={handleToggleBorders}
         onLaunch={handleLaunch}
         onReset={handleReset}
@@ -326,6 +376,8 @@ export default function App() {
         onToggleHud={handleToggleHud}
         onChangePipMode={handleChangePipMode}
         onCustomVideoLoaded={handleCustomVideoLoaded}
+        onChangeSunAngle={handleChangeSunAngle}
+        onToggleReelsGuide={handleToggleReelsGuide}
       />
     </div>
   );

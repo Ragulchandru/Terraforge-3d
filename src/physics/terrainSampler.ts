@@ -188,14 +188,15 @@ export function latLonToDir(latDeg: number, lonDeg: number): [number, number, nu
   const lat = (latDeg * Math.PI) / 180;
   const lon = (lonDeg * Math.PI) / 180;
   const cosLat = Math.cos(lat);
-  return [cosLat * Math.cos(lon), Math.sin(lat), cosLat * Math.sin(lon)];
+  // Right-handed Y-up sphere: +Y=North, lon=0 at +X, eastward (+lon) counter-clockwise toward -Z
+  return [cosLat * Math.cos(lon), Math.sin(lat), -cosLat * Math.sin(lon)];
 }
 
 export function dirToLatLon(x: number, y: number, z: number): { lat: number; lon: number } {
   const len = Math.hypot(x, y, z) || 1;
   const ny = Math.max(-1, Math.min(1, y / len));
   const lat = (Math.asin(ny) * 180) / Math.PI;
-  const lon = (Math.atan2(z / len, x / len) * 180) / Math.PI;
+  const lon = (Math.atan2(-z / len, x / len) * 180) / Math.PI;
   return { lat, lon };
 }
 

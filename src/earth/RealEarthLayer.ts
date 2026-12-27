@@ -81,7 +81,7 @@ void main() {
       landDisp += shiftHeight;
     }
     if (uSloshWaveIntensity > 0.001) {
-      float lon = atan(dir.z, dir.x);
+      float lon = atan(-dir.z, dir.x);
       float slosh = sin(lon * 6.0 - uTime * 3.8 + dir.y * 4.0) * 0.5 + 0.5;
       landDisp += slosh * uSloshWaveIntensity * (isBaseOcean ? 0.014 : 0.004) * (1.0 - absLat * 0.7);
     }
@@ -288,11 +288,11 @@ void main() {
     bumpVal = textureGrad(uBumpTex, simUV, dxUV, dyUV).r;
     elev = (bumpVal - 0.38) * 1.6;
 
-    // Rotation Lab ocean migration (-1 polar flood, +1 equatorial flood belt)
+    // Strict ocean mask gate (< 0.44) so specular glint NEVER bleeds onto coastal land
     float oceanShiftMetric = uEquatorialOceanShift * (0.5 - 1.5 * lat * lat);
-    float effectiveLandThreshold = 0.5 + oceanShiftMetric * 0.38;
+    float effectiveLandThreshold = 0.44 + oceanShiftMetric * 0.36;
     baseIsOcean = (uHasOcean > 0.5) && (oceanMaskVal < effectiveLandThreshold || (oceanShiftMetric > 0.25 && bumpVal < 0.44 + oceanShiftMetric * 0.14));
-    isWaterSurface = baseIsOcean && (crustDisp > -0.008) && (boilFactor < 0.75);
+    isWaterSurface = baseIsOcean && (oceanMaskVal < 0.48 || oceanShiftMetric > 0.25) && (crustDisp > -0.008) && (boilFactor < 0.75);
 
     hC = evalRealEarthHeight(dir);
     hT = evalRealEarthHeight(dT);
@@ -368,31 +368,37 @@ void main() {
 
     if (isWaterSurface) {
       roughness = 0.11;
-      specStrength = 0.88;
+      specStrength = 0.92 * smoothstep(0.50, 0.22, oceanMaskVal);
 
       // Drained shallow ocean vs flooded equatorial belt tinting
       if (uEquatorialOceanShift > 0.15 && oceanMaskVal > 0.5) {
         albedo = mix(texAlbedo * 0.7, vec3(0.04, 0.36, 0.44), 0.72);
+        specStrength = 0.75;
       }
 
-      // Tsunami / shockwave foam crest
-      float waveFoam = smoothstep(0.03, 0.25, abs(waveH));
-      albedo = mix(albedo, vec3(0.78, 0.88, 0.94), waveFoam * 0.58);
+      // Concentric Mega-Tsunami Wave Crest + Turbulent Turquoise Wake
+      float waveMag = abs(waveH);
+      float waveTurbulence = smoothstep(0.015, 0.14, waveMag);
+      float waveFoam = smoothstep(0.045, 0.22, waveMag);
+      albedo = mix(albedo, vec3(0.05, 0.46, 0.56), waveTurbulence * 0.68);
+      albedo = mix(albedo, vec3(0.92, 0.97, 1.0), waveFoam * 0.88);
+      extraEmissive += vec3(0.18, 0.32, 0.40) * waveFoam * 0.35;
 
       // Eastward slosh mega-tsunami foam during sudden stop
       if (uSloshWaveIntensity > 0.01) {
-        float lon = atan(dir.z, dir.x);
+        float lon = atan(-dir.z, dir.x);
         float sloshCrest = smoothstep(0.55, 0.95, sin(lon * 6.0 - uTime * 3.8 + dir.y * 4.0) * 0.5 + 0.5);
         albedo = mix(albedo, vec3(0.84, 0.93, 0.98), sloshCrest * uSloshWaveIntensity * 0.65);
       }
 
-      // Boiling steam ring at superheated water margins
-      if (boilFactor > 0.02) {
+      // Superheated White Steam / Vapor Ring expanding at water margins
+      float steamRing = max(boilFactor, waveFoam * 0.55 * smoothstep(0.0, 0.35, thermalExcessK * 0.0005 + waveMag));
+      if (steamRing > 0.02) {
         float steamNoise = snoise(dir * 28.0 - vec3(0.0, uTime * 0.4, 0.0)) * 0.5 + 0.5;
-        float steam = smoothstep(0.05, 0.65, boilFactor) * (0.55 + 0.45 * steamNoise);
-        albedo = mix(albedo, vec3(0.88, 0.94, 1.0), steam * 0.85);
-        roughness = mix(roughness, 0.9, steam);
-        extraEmissive += vec3(0.18, 0.38, 0.55) * boilFactor * steam * 0.55;
+        float steam = smoothstep(0.05, 0.60, steamRing) * (0.60 + 0.40 * steamNoise);
+        albedo = mix(albedo, vec3(0.94, 0.97, 1.0), steam * 0.9);
+        roughness = mix(roughness, 0.92, steam);
+        extraEmissive += vec3(0.28, 0.42, 0.52) * steamRing * steam * 0.48;
       }
     } else {
       // Exposed seabed when polar/equatorial ocean drains

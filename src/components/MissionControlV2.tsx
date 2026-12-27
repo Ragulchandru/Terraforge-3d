@@ -10,6 +10,8 @@ import {
   EyeOff,
   Flame,
   Globe,
+  MapPin,
+  Moon,
   Orbit,
   Pause,
   PictureInPicture2,
@@ -17,7 +19,9 @@ import {
   Rocket,
   RotateCcw,
   Sliders,
+  Smartphone,
   Sparkles,
+  Sun,
   Video,
   Volume2,
   VolumeX,
@@ -44,6 +48,7 @@ import type {
   KineticSubType,
   LabMode,
   PipViewMode,
+  PlanetLandmark,
   RotationPresetId,
   V2HUDState,
   V2ImpactParameters,
@@ -64,6 +69,7 @@ export interface MissionControlV2Props {
   metrics: ExoticImpactMetrics;
   hud: V2HUDState;
   cities: CityTarget[];
+  landmarks: PlanetLandmark[];
   hoverInfo: MissionControlV2HoverInfo | null;
   pipCanvasRef: React.RefObject<HTMLCanvasElement | null>;
   syncPlaySignal?: number;
@@ -71,6 +77,7 @@ export interface MissionControlV2Props {
   onChangeParams: (next: V2ImpactParameters) => void;
   onSelectScenario: (scenario: ImpactScenario) => void;
   onSelectCity: (city: CityTarget) => void;
+  onSelectLandmark: (landmark: PlanetLandmark) => void;
   onToggleBorders: () => void;
   onLaunch: () => void;
   onReset: () => void;
@@ -88,6 +95,8 @@ export interface MissionControlV2Props {
   onToggleHud: () => void;
   onChangePipMode: (mode: PipViewMode) => void;
   onCustomVideoLoaded: (name: string | null) => void;
+  onChangeSunAngle: (deg: number) => void;
+  onToggleReelsGuide: () => void;
 }
 
 const MIN_LOG_D = Math.log10(50);
@@ -129,26 +138,20 @@ const IMPACTOR_CLASSES: {
   { id: 'rogue_planet_roche', label: 'Roche Planet Collapse', sub: 'Tidal ring fragmentation' },
 ];
 
-const CAMERA_MODES: { id: CameraMode; label: string }[] = [
+const CAMERA_MODES: { id: CameraMode; label: string; nonEarthLabel?: string }[] = [
   { id: 'orbital', label: 'Orbital' },
   { id: 'space_dive', label: 'Space Dive' },
   { id: 'drone', label: 'Drone' },
-  { id: 'street_pov', label: 'Street POV' },
+  { id: 'street_pov', label: 'Street POV', nonEarthLabel: 'Ground POV' },
   { id: 'auto_director', label: 'Auto-Director' },
 ];
 
-const TIME_PRESETS = [0.05, 0.25, 1, 4, 10];
-
-/**
- * TERRAFORGE 3D v2.0 Mission Control HUD combining the Impact Lab,
- * Planet Spin Lab, City Search, Exotic Telemetry Banners, Camera/Director Bar,
- * and Picture-in-Picture Media Overlay.
- */
 export const MissionControlV2: React.FC<MissionControlV2Props> = ({
   params,
   metrics,
   hud,
   cities,
+  landmarks,
   hoverInfo,
   pipCanvasRef,
   syncPlaySignal,
@@ -156,6 +159,7 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
   onChangeParams,
   onSelectScenario,
   onSelectCity,
+  onSelectLandmark,
   onToggleBorders,
   onLaunch,
   onReset,
@@ -173,13 +177,17 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
   onToggleHud,
   onChangePipMode,
   onCustomVideoLoaded,
+  onChangeSunAngle,
+  onToggleReelsGuide,
 }) => {
   const [leftCollapsed, setLeftCollapsed] = useState(false);
   const [rightCollapsed, setRightCollapsed] = useState(false);
 
   const planetConfig = PLANET_PRESETS[params.planetId];
+  const isEarth = params.planetId === 'earth';
   const liveGamma = computeLorentzGamma(params.relativisticBeta);
   const effectiveSyncSignal = syncPlaySignal ?? hud.impactCount;
+  const isNightView = hud.sunAngleDeg > 105 && hud.sunAngleDeg < 255;
 
   const telemetryHud: SimulationHUDState = useMemo(() => {
     const mappedCamera: SimulationHUDState['cameraMode'] =
@@ -200,74 +208,97 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
 
   if (hud.hudHidden) {
     return (
-      <button
-        type="button"
-        onClick={onToggleHud}
-        className="fixed bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-slate-700/50 bg-slate-950/65 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md transition hover:border-sky-400/60 hover:text-white"
-      >
-        <Eye className="h-3.5 w-3.5" />
-        <span>Show HUD (H)</span>
-      </button>
+      <>
+        {hud.reelsGuideEnabled && (
+          <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
+            <div className="relative h-[92vh] aspect-[9/16] rounded-2xl border border-dashed border-sky-400/55 shadow-[0_0_0_9999px_rgba(2,6,23,0.38)]">
+              <span className="absolute left-2.5 top-2 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-300">
+                9:16 REELS FRAME
+              </span>
+            </div>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={onToggleHud}
+          className="fixed bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-950/60 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md transition hover:border-sky-400/60 hover:text-white"
+        >
+          <Eye className="h-3.5 w-3.5" />
+          <span>Show HUD (H)</span>
+        </button>
+      </>
     );
   }
 
   return (
     <>
+      {/* Optional 9:16 Vertical Reels Safe Frame Guide */}
+      {hud.reelsGuideEnabled && (
+        <div className="pointer-events-none fixed inset-0 z-10 flex items-center justify-center">
+          <div className="relative h-[86vh] aspect-[9/16] rounded-2xl border border-dashed border-sky-400/60 shadow-[0_0_0_9999px_rgba(2,6,23,0.35)]">
+            <span className="absolute left-2.5 top-2 rounded bg-slate-950/75 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-300">
+              9:16 REELS SAFE FRAME
+            </span>
+          </div>
+        </div>
+      )}
+
       {/* Top Mission Header */}
-      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-4 py-3">
+      <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
         {/* Brand + Stage + Lab Mode Switcher */}
-        <div className="pointer-events-auto flex flex-wrap items-center gap-3 rounded-2xl border border-slate-700/50 bg-slate-950/72 px-3.5 py-2 shadow-xl shadow-black/50 backdrop-blur-xl">
-          <div className="flex items-center gap-2.5">
-            <div className="h-2.5 w-2.5 rounded-full bg-orange-500 shadow-[0_0_12px_rgba(249,115,22,0.9)]" />
+        <div className="pointer-events-auto flex flex-wrap items-center gap-2.5 rounded-2xl border border-white/10 bg-slate-950/58 px-3 py-1.5 shadow-xl shadow-black/40 backdrop-blur-xl">
+          <div className="flex items-center gap-2">
+            <div className="h-2 w-2 rounded-full bg-orange-500 shadow-[0_0_10px_rgba(249,115,22,0.9)]" />
             <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold tracking-widest text-slate-100 uppercase">
+              <div className="flex items-center gap-1.5">
+                <h1 className="text-xs font-bold tracking-widest text-slate-100 uppercase">
                   TERRAFORGE 3D
                 </h1>
-                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 ring-1 ring-sky-400/35">
-                  v2.0
+                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-sky-300 ring-1 ring-sky-400/35">
+                  v2.6
                 </span>
                 <span
-                  className={`rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase ring-1 ${
+                  className={`rounded px-1.5 py-0.5 font-mono text-[9px] font-semibold uppercase ring-1 ${
                     hud.activeStage === 'city'
                       ? 'bg-emerald-500/15 text-emerald-300 ring-emerald-400/35'
                       : 'bg-indigo-500/15 text-indigo-300 ring-indigo-400/35'
                   }`}
                 >
-                  {hud.activeStage === 'city' ? '3D CITY STAGE' : 'ORBITAL SPACE'}
+                  {hud.activeStage === 'city'
+                    ? isEarth
+                      ? '3D CITY STAGE'
+                      : '3D SURFACE STAGE'
+                    : 'ORBITAL SPACE'}
                 </span>
               </div>
-              <p className="text-[11px] text-slate-400">
-                {planetConfig.name} · {planetConfig.subtitle}
-              </p>
             </div>
           </div>
 
           {/* Mode Switcher Tabs */}
-          <div className="flex items-center gap-1 rounded-xl border border-slate-800/90 bg-slate-900/75 p-1">
+          <div className="flex items-center gap-1 rounded-xl border border-white/10 bg-slate-900/65 p-0.5">
             <button
               type="button"
               onClick={() => onChangeLabMode('impact')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold tracking-wider uppercase transition ${
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold tracking-wider uppercase transition ${
                 hud.labMode === 'impact'
-                  ? 'bg-gradient-to-r from-orange-500/80 to-red-500/80 text-white shadow-sm shadow-orange-500/30'
+                  ? 'bg-gradient-to-r from-orange-500/85 to-red-500/85 text-white shadow-sm shadow-orange-500/30'
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <Flame className="h-3.5 w-3.5" />
+              <Flame className="h-3 w-3" />
               <span>IMPACT LAB</span>
             </button>
             <button
               type="button"
               onClick={() => onChangeLabMode('rotation')}
-              className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold tracking-wider uppercase transition ${
+              className={`flex items-center gap-1 rounded-lg px-2 py-1 text-[10px] font-bold tracking-wider uppercase transition ${
                 hud.labMode === 'rotation'
-                  ? 'bg-gradient-to-r from-sky-500/80 to-cyan-500/80 text-white shadow-sm shadow-sky-500/30'
+                  ? 'bg-gradient-to-r from-sky-500/85 to-cyan-500/85 text-white shadow-sm shadow-sky-500/30'
                   : 'text-slate-400 hover:text-slate-100'
               }`}
             >
-              <Compass className="h-3.5 w-3.5" />
-              <span>PLANET SPIN LAB</span>
+              <Compass className="h-3 w-3" />
+              <span>SPIN LAB</span>
             </button>
           </div>
         </div>
@@ -379,7 +410,7 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
           type="button"
           onClick={() => setLeftCollapsed(false)}
           title="Expand Mission Control"
-          className="fixed left-4 top-20 z-20 flex items-center gap-1.5 rounded-xl border border-slate-700/60 bg-slate-950/75 px-3 py-2 text-xs font-medium text-slate-200 backdrop-blur-xl transition hover:border-sky-500/60 hover:text-sky-300"
+          className="fixed left-3 top-16 z-20 flex items-center gap-1.5 rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-1.5 text-[11px] font-medium text-slate-200 backdrop-blur-xl transition hover:border-sky-400/50 hover:text-sky-300"
         >
           {hud.labMode === 'impact' ? (
             <Flame className="h-3.5 w-3.5 text-orange-400" />
@@ -390,34 +421,34 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
           <ChevronRight className="h-3.5 w-3.5" />
         </button>
       ) : (
-        <aside className="fixed left-4 top-20 z-20 flex max-h-[calc(100vh-165px)] w-[338px] flex-col rounded-2xl border border-slate-700/50 bg-slate-950/72 shadow-2xl shadow-black/60 backdrop-blur-xl">
+        <aside className="fixed left-3 top-16 z-20 flex max-h-[calc(100vh-140px)] w-[258px] flex-col rounded-2xl border border-white/10 bg-slate-950/58 shadow-2xl shadow-black/50 backdrop-blur-xl">
           {/* Panel Header */}
-          <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-3">
+          <div className="flex items-center justify-between border-b border-white/10 px-3 py-2.5">
             <div className="flex items-center gap-2">
               <div
-                className={`flex h-6 w-6 items-center justify-center rounded-lg ring-1 ${
+                className={`flex h-5 w-5 items-center justify-center rounded-md ring-1 ${
                   hud.labMode === 'impact'
                     ? 'bg-orange-500/15 text-orange-400 ring-orange-500/30'
                     : 'bg-sky-500/15 text-sky-400 ring-sky-500/30'
                 }`}
               >
                 {hud.labMode === 'impact' ? (
-                  <Flame className="h-3.5 w-3.5" />
+                  <Flame className="h-3 w-3" />
                 ) : (
-                  <Compass className="h-3.5 w-3.5" />
+                  <Compass className="h-3 w-3" />
                 )}
               </div>
-              <span className="text-xs font-semibold tracking-wider text-slate-200 uppercase">
-                {hud.labMode === 'impact' ? 'Impact Lab v2.0' : 'Planet Spin Lab'}
+              <span className="text-[11px] font-semibold tracking-wider text-slate-200 uppercase">
+                {hud.labMode === 'impact' ? 'Impact Lab' : 'Planet Spin Lab'}
               </span>
             </div>
             <button
               type="button"
               onClick={() => setLeftCollapsed(true)}
-              className="rounded-lg p-1 text-slate-400 transition hover:bg-slate-800/80 hover:text-slate-100"
+              className="rounded-lg p-1 text-slate-400 transition hover:bg-white/10 hover:text-slate-100"
               title="Collapse panel"
             >
-              <ChevronLeft className="h-4 w-4" />
+              <ChevronLeft className="h-3.5 w-3.5" />
             </button>
           </div>
 
@@ -557,14 +588,46 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
                   </div>
                 </div>
 
-                {/* City Search & Borders Toggle */}
-                <CitySearchBar
-                  cities={cities}
-                  selectedCity={params.selectedCity}
-                  onSelectCity={onSelectCity}
-                  bordersEnabled={hud.bordersEnabled}
-                  onToggleBorders={onToggleBorders}
-                />
+                {/* Earth City Search & Borders OR Non-Earth Planetary Landmarks */}
+                {isEarth ? (
+                  <CitySearchBar
+                    cities={cities}
+                    selectedCity={params.selectedCity}
+                    onSelectCity={onSelectCity}
+                    bordersEnabled={hud.bordersEnabled}
+                    onToggleBorders={onToggleBorders}
+                  />
+                ) : (
+                  <div className="space-y-1.5 rounded-xl border border-white/10 bg-slate-900/50 p-2.5">
+                    <div className="flex items-center gap-1.5 text-[10px] font-semibold tracking-wider text-amber-300 uppercase">
+                      <MapPin className="h-3 w-3" />
+                      <span>{planetConfig.name} Landmarks</span>
+                    </div>
+                    <div className="grid grid-cols-1 gap-1">
+                      {landmarks.map((lm) => {
+                        const active =
+                          Math.abs(params.targetLat - lm.lat) < 0.5 &&
+                          Math.abs(params.targetLon - lm.lon) < 0.5;
+                        return (
+                          <button
+                            key={lm.id}
+                            type="button"
+                            onClick={() => onSelectLandmark(lm)}
+                            title={lm.description}
+                            className={`flex items-center justify-between rounded-lg border px-2 py-1 text-left transition ${
+                              active
+                                ? 'border-amber-400/70 bg-amber-500/18 text-amber-100'
+                                : 'border-white/5 bg-slate-900/55 text-slate-300 hover:border-white/20 hover:text-white'
+                            }`}
+                          >
+                            <span className="truncate text-[11px] font-medium">{lm.name}</span>
+                            <span className="text-[9px] text-slate-400">{lm.featureType}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Famous Presets */}
                 <div>
@@ -798,111 +861,134 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
         syncPlaySignal={effectiveSyncSignal}
       />
 
-      {/* Bottom Camera, Time, Quality & Capture Bar */}
-      <footer className="fixed bottom-4 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-2.5 rounded-2xl border border-slate-700/50 bg-slate-950/78 px-3.5 py-2 shadow-2xl shadow-black/70 backdrop-blur-xl">
+      {/* Single-Row Sleek Floating Bottom Dock */}
+      <footer className="fixed bottom-3 left-1/2 z-20 flex max-w-[97vw] -translate-x-1/2 items-center gap-1.5 overflow-x-auto whitespace-nowrap rounded-2xl border border-white/10 bg-slate-950/60 px-2.5 py-1.5 shadow-2xl shadow-black/60 backdrop-blur-xl">
         {/* Camera Mode Bar */}
-        <div className="flex items-center gap-1 border-r border-slate-800 pr-2.5">
-          <Camera className="mr-1 h-3.5 w-3.5 text-sky-400" />
+        <div className="flex items-center gap-0.5 border-r border-white/10 pr-2">
+          <Camera className="mr-1 h-3.5 w-3.5 shrink-0 text-sky-400" />
           {CAMERA_MODES.map((m) => (
             <button
               key={m.id}
               type="button"
               onClick={() => onCameraMode(m.id)}
-              className={`rounded-lg px-2 py-1 text-[11px] font-medium transition ${
+              className={`rounded-lg px-2 py-1 text-[10px] font-medium transition ${
                 hud.cameraMode === m.id
                   ? 'bg-sky-500/25 text-sky-200 ring-1 ring-sky-400/60'
-                  : 'text-slate-400 hover:bg-slate-800/70 hover:text-slate-200'
+                  : 'text-slate-300 hover:bg-white/10 hover:text-white'
               }`}
             >
-              {m.label}
+              {!isEarth && m.nonEarthLabel ? m.nonEarthLabel : m.label}
             </button>
           ))}
           {hud.cameraMode === 'auto_director' && hud.autoDirectorShotLabel && (
-            <span className="ml-1 rounded-md bg-amber-500/20 px-2 py-0.5 font-mono text-[10px] font-semibold text-amber-300 ring-1 ring-amber-400/40">
+            <span className="ml-1 rounded-md bg-amber-500/20 px-1.5 py-0.5 font-mono text-[9px] font-semibold text-amber-300 ring-1 ring-amber-400/40">
               {hud.autoDirectorShotLabel}
             </span>
           )}
         </div>
 
-        {/* Time Dilation & Pause */}
-        <div className="flex items-center gap-2 border-r border-slate-800 pr-2.5">
+        {/* Speed & Pause */}
+        <div className="flex items-center gap-1.5 border-r border-white/10 pr-2">
           <button
             type="button"
             onClick={onTogglePause}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/80 text-slate-200 transition hover:border-sky-400/60 hover:text-sky-300"
+            className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-slate-900/70 text-slate-200 transition hover:border-sky-400/60 hover:text-sky-300"
             title={hud.paused ? 'Resume Simulation' : 'Pause Simulation'}
           >
             {hud.paused ? (
-              <Play className="h-3.5 w-3.5" />
+              <Play className="h-3 w-3" />
             ) : (
-              <Pause className="h-3.5 w-3.5" />
+              <Pause className="h-3 w-3" />
             )}
           </button>
 
-          <div className="flex items-center gap-1.5">
-            <input
-              type="range"
-              min={0.02}
-              max={10}
-              step={0.01}
-              value={hud.timeScale}
-              onChange={(e) => onTimeScale(Number(e.target.value))}
-              className="tf-slider w-20"
-              title="Time Dilation (0.02x - 10x)"
-              aria-label="Time Dilation"
-            />
-            <span className="w-11 font-mono text-[11px] font-semibold text-amber-300">
-              {hud.timeScale < 1 ? hud.timeScale.toFixed(2) : hud.timeScale.toFixed(1)}x
-            </span>
-          </div>
-
-          <div className="hidden items-center gap-0.5 lg:flex">
-            {TIME_PRESETS.map((s) => (
-              <button
-                key={s}
-                type="button"
-                onClick={() => onTimeScale(s)}
-                className={`rounded px-1.5 py-0.5 font-mono text-[10px] transition ${
-                  Math.abs(hud.timeScale - s) < 0.02
-                    ? 'bg-amber-500/20 text-amber-300'
-                    : 'text-slate-500 hover:text-slate-200'
-                }`}
-              >
-                {s}x
-              </button>
-            ))}
-          </div>
+          <input
+            type="range"
+            min={0.02}
+            max={10}
+            step={0.01}
+            value={hud.timeScale}
+            onChange={(e) => onTimeScale(Number(e.target.value))}
+            className="tf-slider w-14"
+            title="Time Dilation (0.02x - 10x)"
+            aria-label="Time Dilation"
+          />
+          <span className="w-9 font-mono text-[10px] font-semibold text-amber-300">
+            {hud.timeScale < 1 ? hud.timeScale.toFixed(2) : hud.timeScale.toFixed(1)}x
+          </span>
         </div>
 
-        {/* Hardware Tier & FPS */}
-        <div className="flex items-center gap-1.5 border-r border-slate-800 pr-2.5">
-          <Sliders className="h-3.5 w-3.5 text-slate-400" />
+        {/* Day / Night / Sun Angle Control */}
+        <div className="flex items-center gap-1.5 border-r border-white/10 pr-2">
+          <button
+            type="button"
+            onClick={() => onChangeSunAngle(isNightView ? 12 : 192)}
+            title="Flip Day / Night Hemisphere Lighting"
+            className={`flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[10px] font-semibold transition ${
+              isNightView
+                ? 'border-indigo-400/50 bg-indigo-500/20 text-indigo-200'
+                : 'border-amber-400/50 bg-amber-500/20 text-amber-200'
+            }`}
+          >
+            {isNightView ? <Moon className="h-3 w-3" /> : <Sun className="h-3 w-3" />}
+            <span>{isNightView ? 'Night' : 'Day'}</span>
+          </button>
+          <input
+            type="range"
+            min={0}
+            max={360}
+            step={1}
+            value={Math.round(hud.sunAngleDeg)}
+            onChange={(e) => onChangeSunAngle(Number(e.target.value))}
+            className="tf-slider w-14"
+            title={`Sun Angle: ${Math.round(hud.sunAngleDeg)}°`}
+            aria-label="Sun Angle"
+          />
+        </div>
+
+        {/* Quality & FPS */}
+        <div className="flex items-center gap-1 border-r border-white/10 pr-2">
+          <Sliders className="h-3 w-3 text-slate-400" />
           <select
             value={hud.qualityTier}
             onChange={(e) => onQualityTier(e.target.value as QualityTier)}
             aria-label="Quality Tier"
-            className="rounded-lg border border-slate-700/70 bg-slate-900/90 px-2 py-1 text-[11px] font-medium text-slate-200 outline-none focus:border-sky-400"
+            className="rounded-lg border border-white/10 bg-slate-900/80 px-1.5 py-0.5 text-[10px] font-medium text-slate-200 outline-none focus:border-sky-400"
           >
             <option value="balanced">Balanced</option>
             <option value="high">High</option>
-            <option value="ultra">Ultra Cinematic</option>
+            <option value="ultra">Ultra</option>
           </select>
-          <span className="font-mono text-[11px] text-emerald-400">{hud.fps} FPS</span>
+          <span className="font-mono text-[10px] text-emerald-400">{hud.fps} FPS</span>
         </div>
 
-        {/* Recorder, Audio, PiP & Clean HUD */}
-        <div className="flex items-center gap-1.5">
+        {/* PiP, REC, 9:16 Reels Guide, Mute & Clean HUD */}
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={handleTogglePip}
+            title="Toggle Picture-in-Picture Monitor"
+            className={`flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium transition ${
+              hud.pipMode !== 'off'
+                ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                : 'border-white/10 bg-slate-900/70 text-slate-300 hover:border-sky-400/60 hover:text-sky-300'
+            }`}
+          >
+            <PictureInPicture2 className="h-3 w-3" />
+            <span>PiP</span>
+          </button>
+
           <button
             type="button"
             onClick={onToggleRecording}
             title="Deterministic 60 FPS Video Capture (R)"
-            className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`flex h-6 items-center gap-1 rounded-lg border px-2 text-[10px] font-semibold transition ${
               hud.isRecording
                 ? 'border-red-500/80 bg-red-500/25 text-red-200 animate-pulse'
-                : 'border-slate-700/70 bg-slate-900/80 text-slate-300 hover:border-red-400/60 hover:text-red-300'
+                : 'border-white/10 bg-slate-900/70 text-slate-300 hover:border-red-400/60 hover:text-red-300'
             }`}
           >
-            <Video className="h-3.5 w-3.5" />
+            <Video className="h-3 w-3" />
             <span>
               {hud.isRecording ? `REC ${hud.recordingSeconds.toFixed(1)}s` : 'REC 60FPS'}
             </span>
@@ -910,39 +996,39 @@ export const MissionControlV2: React.FC<MissionControlV2Props> = ({
 
           <button
             type="button"
-            onClick={onToggleMute}
-            title={hud.muted ? 'Unmute Procedural Audio' : 'Mute Audio'}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-700/70 bg-slate-900/80 text-slate-300 transition hover:border-sky-400/60 hover:text-sky-300"
+            onClick={onToggleReelsGuide}
+            title="Toggle 9:16 Vertical Reels Safe Frame Guide"
+            className={`flex h-6 items-center gap-1 rounded-lg border px-1.5 text-[10px] font-medium transition ${
+              hud.reelsGuideEnabled
+                ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
+                : 'border-white/10 bg-slate-900/70 text-slate-300 hover:border-sky-400/60 hover:text-sky-300'
+            }`}
           >
-            {hud.muted ? (
-              <VolumeX className="h-3.5 w-3.5 text-slate-500" />
-            ) : (
-              <Volume2 className="h-3.5 w-3.5 text-sky-300" />
-            )}
+            <Smartphone className="h-3 w-3" />
+            <span>9:16</span>
           </button>
 
           <button
             type="button"
-            onClick={handleTogglePip}
-            title="Toggle Picture-in-Picture Monitor"
-            className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition ${
-              hud.pipMode !== 'off'
-                ? 'border-sky-400/60 bg-sky-500/20 text-sky-200'
-                : 'border-slate-700/70 bg-slate-900/80 text-slate-300 hover:border-sky-400/60 hover:text-sky-300'
-            }`}
+            onClick={onToggleMute}
+            title={hud.muted ? 'Unmute Procedural Audio' : 'Mute Audio'}
+            className="flex h-6 w-6 items-center justify-center rounded-lg border border-white/10 bg-slate-900/70 text-slate-300 transition hover:border-sky-400/60 hover:text-sky-300"
           >
-            <PictureInPicture2 className="h-3.5 w-3.5" />
-            <span>PiP</span>
+            {hud.muted ? (
+              <VolumeX className="h-3 w-3 text-slate-500" />
+            ) : (
+              <Volume2 className="h-3 w-3 text-sky-300" />
+            )}
           </button>
 
           <button
             type="button"
             onClick={onToggleHud}
             title="Hide HUD (Press H to toggle)"
-            className="flex h-7 items-center gap-1 rounded-lg border border-slate-700/70 bg-slate-900/80 px-2 text-[11px] text-slate-300 transition hover:border-slate-500 hover:text-white"
+            className="flex h-6 items-center gap-1 rounded-lg border border-white/10 bg-slate-900/70 px-1.5 text-[10px] text-slate-300 transition hover:border-white/30 hover:text-white"
           >
-            <EyeOff className="h-3.5 w-3.5" />
-            <span className="font-mono text-[10px]">H</span>
+            <EyeOff className="h-3 w-3" />
+            <span className="font-mono text-[9px]">H</span>
           </button>
         </div>
       </footer>

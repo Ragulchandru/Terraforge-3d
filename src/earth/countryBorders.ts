@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { mesh } from 'topojson-client';
 import type { GeometryObject, Topology } from 'topojson-specification';
-import countries110m from 'world-atlas/countries-110m.json';
+import countries50m from 'world-atlas/countries-50m.json';
 import { latLonToDir } from '../physics/terrainSampler';
 
 const BORDERS_VERTEX_SHADER = /* glsl */ `
@@ -37,7 +37,7 @@ export class CountryBordersOverlay {
   private material: THREE.ShaderMaterial;
 
   constructor(radius = 1.004) {
-    const topology = countries110m as unknown as Topology;
+    const topology = countries50m as unknown as Topology;
     const countriesObj = (topology.objects as Record<string, GeometryObject>).countries;
     const multiLine = mesh(topology, countriesObj);
 

@@ -148,6 +148,8 @@ ${NOISE_GLSL}
 
 uniform sampler2D uPrevWave;
 uniform sampler2D uPrevCrust;
+uniform sampler2D uOceanMaskTex;
+uniform float uUseOceanMaskTex;
 uniform float uDt;
 uniform float uClear;
 uniform float uHasOcean;
@@ -190,10 +192,16 @@ void main() {
   // Geodesic spherical Laplacian
   float laplacian = (h1 + h2 + h3 + h4 - 4.0 * h) / (dAlpha * dAlpha);
 
-  // Wave speed varies between continental crust & deep ocean so waves refract!
-  float cont = fbm(dir * 1.85, 3);
-  bool isOcean = (uHasOcean > 0.5) && (cont < uOceanLevel);
-  float c = isOcean ? 0.36 : 0.25;
+  // Wave speed varies between continental crust & deep ocean so waves refract & reflect off real coastlines!
+  bool isOcean = false;
+  if (uHasOcean > 0.5) {
+    if (uUseOceanMaskTex > 0.5) {
+      isOcean = texture2D(uOceanMaskTex, vUv).r < 0.45;
+    } else {
+      isOcean = fbm(dir * 1.85, 3) < uOceanLevel;
+    }
+  }
+  float c = isOcean ? 0.38 : 0.14;
 
   float dt = min(uDt, 0.018);
   // Second-order spherical wave integration with gentle physical attenuation

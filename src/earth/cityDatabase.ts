@@ -1,6 +1,26 @@
 import * as THREE from 'three';
 import { latLonToDir } from '../physics/terrainSampler';
-import type { CityTarget } from '../types/v2Contracts';
+import type { CityTarget, PlanetLandmark } from '../types/v2Contracts';
+
+export const PLANET_LANDMARKS: Record<'mars' | 'moon' | 'lava', PlanetLandmark[]> = {
+  mars: [
+    { id: 'olympus_mons', planetId: 'mars', name: 'Olympus Mons', featureType: 'Shield Volcano', lat: 18.65, lon: -133.8, description: '21.9 km tall Martian shield volcano' },
+    { id: 'valles_marineris', planetId: 'mars', name: 'Valles Marineris', featureType: 'Tectonic Canyon', lat: -13.9, lon: -59.2, description: '4,000 km equatorial rift canyon system' },
+    { id: 'jezero_crater', planetId: 'mars', name: 'Jezero Crater', featureType: 'Ancient Lake Delta', lat: 18.38, lon: 77.58, description: 'Perseverance landing basin & river delta' },
+    { id: 'hellas_planitia', planetId: 'mars', name: 'Hellas Planitia', featureType: 'Impact Basin', lat: -42.4, lon: 70.5, description: '2,300 km giant southern impact basin' },
+  ],
+  moon: [
+    { id: 'tycho_crater', planetId: 'moon', name: 'Tycho Crater', featureType: 'Rayed Crater', lat: -43.31, lon: -11.36, description: 'Prominent 85 km bright-ray impact crater' },
+    { id: 'sea_of_tranquility', planetId: 'moon', name: 'Sea of Tranquility', featureType: 'Basaltic Mare', lat: 8.5, lon: 31.4, description: 'Apollo 11 historic basaltic lunar mare' },
+    { id: 'copernicus_crater', planetId: 'moon', name: 'Copernicus Crater', featureType: 'Terraced Crater', lat: 9.62, lon: -20.08, description: '93 km complex crater with central peaks' },
+    { id: 'shackleton_crater', planetId: 'moon', name: 'Shackleton Crater', featureType: 'Polar Rim', lat: -89.5, lon: 0.0, description: 'Lunar south pole eternal-light rim' },
+  ],
+  lava: [
+    { id: 'magma_caldera', planetId: 'lava', name: 'Magma Caldera', featureType: 'Super-Caldera', lat: 12.4, lon: 48.2, description: 'Active crustal magma upwelling basin' },
+    { id: 'obsidian_ridge', planetId: 'lava', name: 'Obsidian Ridge', featureType: 'Basalt Rift', lat: -24.1, lon: -112.5, description: 'Fractured volcanic glass mountain ridge' },
+    { id: 'tidal_rift_alpha', planetId: 'lava', name: 'Tidal Rift Alpha', featureType: 'Mantle Fissure', lat: 4.0, lon: -32.0, description: 'Tidal-flexed molten silicate fault line' },
+  ],
+};
 
 export const WORLD_CITIES: CityTarget[] = [
   { id: 'tokyo', name: 'Tokyo', country: 'Japan', region: 'East Asia', lat: 35.6762, lon: 139.6503, populationM: 37.4, isCoastal: true, skylineStyle: 'dense' },

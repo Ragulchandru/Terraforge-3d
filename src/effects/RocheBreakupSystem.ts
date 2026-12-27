@@ -184,7 +184,7 @@ void main() {
 export class RocheBreakupSystem {
   public readonly group: THREE.Group;
 
-  private static readonly FRAGMENT_COUNT = 3200;
+  private static readonly FRAGMENT_COUNT = 4500;
   private static readonly MAX_HITS_PER_FRAME = 32;
 
   private eventBus?: SimulationEventBus;
@@ -303,9 +303,9 @@ export class RocheBreakupSystem {
     this.rocheRingMesh.frustumCulled = false;
     this.group.add(this.rocheRingMesh);
 
-    // 3. 3,200 GPU-instanced molten debris fragments
+    // 3. 4,500 GPU-instanced tumbling 3D molten rock debris fragments
     const count = RocheBreakupSystem.FRAGMENT_COUNT;
-    const fragGeom = new THREE.IcosahedronGeometry(1.0, 1);
+    const fragGeom = new THREE.DodecahedronGeometry(1.0, 0);
     this.fragDataArray = new Float32Array(count * 4);
     this.fragDataAttr = new THREE.InstancedBufferAttribute(this.fragDataArray, 4);
     this.fragDataAttr.setUsage(THREE.DynamicDrawUsage);
@@ -395,11 +395,10 @@ export class RocheBreakupSystem {
     this.orbitV.applyAxisAngle(this.orbitU, incRad).normalize();
     this.orbitNormal.crossVectors(this.orbitU, this.orbitV).normalize();
 
-    // Orient Roche guide ring to match orbital plane
-    this.orbitQuat.setFromUnitVectors(this.scratchUpY, this.orbitNormal);
+    // Hide flat torus guide band — 3D tumbling rock ring replaces it cleanly
     this.rocheRingMesh.quaternion.copy(this.orbitQuat);
     this.rocheRingMesh.scale.setScalar(this.rocheLimitNorm);
-    this.rocheRingMesh.visible = true;
+    this.rocheRingMesh.visible = false;
 
     this.active = true;
     this.broken = false;
@@ -451,16 +450,16 @@ export class RocheBreakupSystem {
       const u2 = Math.random();
       const u3 = Math.random();
 
-      const radialSpread = (u1 - 0.5) * this.bodyVisualRadius * 2.25;
+      const radialSpread = (u1 - 0.5) * this.bodyVisualRadius * 2.55;
       const r0 = Math.max(1.16, this.currentOrbitRadius + radialSpread);
-      const angSpread = (u2 - 0.5) * 0.36;
-      const incSpread = (u3 - 0.5) * 0.22;
+      const angSpread = (u2 - 0.5) * 0.95;
+      const incSpread = (u3 - 0.5) * 0.28;
 
       this.fragRadius[i] = r0;
       this.fragAngle[i] = this.currentOrbitAngle + angSpread;
       this.fragInc[i] = incSpread;
       this.fragPhaseY[i] = Math.random() * Math.PI * 2;
-      this.fragOmegaScale[i] = 0.92 + Math.random() * 0.18;
+      this.fragOmegaScale[i] = 0.82 + Math.random() * 0.36;
 
       // Stagger de-orbit timing: allow 3.5-5s for ring shearing, then progressive catastrophic rain
       const innerBias = (this.currentOrbitRadius + this.bodyVisualRadius - r0) / (this.bodyVisualRadius * 2.25);
@@ -555,11 +554,9 @@ export class RocheBreakupSystem {
       return this.frameHits;
     }
 
-    // Post-breakup: shear into fiery ring and progressively de-orbit onto Earth
+    // Post-breakup: shear into fiery 3D rock ring and progressively de-orbit onto Earth
     const postBreakTime = this.elapsedSec - this.durationSec * 0.34;
-    const fadeGuide = THREE.MathUtils.clamp(1.0 - postBreakTime / 4.5, 0, 1);
-    this.rocheRingMat.uniforms.uOpacity.value = 0.65 * fadeGuide;
-    this.rocheRingMesh.visible = fadeGuide > 0.01;
+    this.rocheRingMesh.visible = false;
 
     const count = RocheBreakupSystem.FRAGMENT_COUNT;
     let aliveCount = 0;
@@ -667,7 +664,9 @@ export class RocheBreakupSystem {
       this.scratchEuler.set(spin, spin * 0.7, spin * 0.4);
       this.scratchQuat.setFromEuler(this.scratchEuler);
       const s = this.fragScale[i];
-      this.scratchScale.set(s, s * 0.88, s * 1.12);
+      // Stretch re-entering rocks into fiery meteor streaks below 1.32 planet radii
+      const reentryStretch = r < 1.32 ? 1.0 + ((1.32 - r) / 0.32) * 3.4 : 1.0;
+      this.scratchScale.set(s, s * 0.85, s * 1.15 * reentryStretch);
       this.scratchMat4.compose(this.scratchPos, this.scratchQuat, this.scratchScale);
       this.fragmentsMesh.setMatrixAt(i, this.scratchMat4);
     }
