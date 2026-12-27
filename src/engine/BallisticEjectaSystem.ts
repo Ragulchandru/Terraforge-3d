@@ -73,6 +73,8 @@ void main() {
 export class BallisticEjectaSystem {
   public mesh: THREE.Mesh;
   private maxCount: number;
+  private tierCapCount: number;
+  private dynamicScale = 1.0;
   private writeCursor = 0;
 
   // Structure-of-Arrays (SoA) TypedArrays for high-speed Symplectic Verlet integration
@@ -106,6 +108,7 @@ export class BallisticEjectaSystem {
 
   constructor(quality: QualityTier) {
     this.maxCount = MAX_COUNTS[quality];
+    this.tierCapCount = this.maxCount;
 
     this.px = new Float32Array(this.maxCount);
     this.py = new Float32Array(this.maxCount);
@@ -157,8 +160,15 @@ export class BallisticEjectaSystem {
   }
 
   public setQuality(quality: QualityTier): void {
-    const target = MAX_COUNTS[quality];
-    this.geom.instanceCount = Math.min(target, this.maxCount);
+    this.tierCapCount = Math.min(MAX_COUNTS[quality], this.maxCount);
+    this.geom.instanceCount = Math.max(2000, Math.floor(this.tierCapCount * this.dynamicScale));
+  }
+
+  public setDynamicBudgetScale(scale: number): void {
+    const clamped = Math.max(0.35, Math.min(1.0, scale));
+    if (Math.abs(clamped - this.dynamicScale) < 0.03) return;
+    this.dynamicScale = clamped;
+    this.geom.instanceCount = Math.max(2000, Math.floor(this.tierCapCount * clamped));
   }
 
   public reset(): void {

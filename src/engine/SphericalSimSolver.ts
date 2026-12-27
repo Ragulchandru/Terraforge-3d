@@ -50,6 +50,8 @@ export class SphericalSimSolver {
 
   private activeJobs: ActiveImpulseJob[] = [];
   private clearPending = false;
+  private activityTimer = 0;
+  private idleFrameToggle = false;
 
   constructor(renderer: THREE.WebGLRenderer, quality: QualityTier) {
     this.renderer = renderer;
@@ -161,6 +163,7 @@ export class SphericalSimSolver {
 
   public reset(): void {
     this.activeJobs = [];
+    this.activityTimer = 0;
     this.clearPending = true;
     const prevTarget = this.renderer.getRenderTarget();
 
@@ -186,6 +189,7 @@ export class SphericalSimSolver {
 
   public injectImpact(job: Omit<ActiveImpulseJob, 'elapsed'>): void {
     this.activeJobs.push({ ...job, elapsed: 0 });
+    this.activityTimer = 45.0;
   }
 
   public step(
@@ -195,6 +199,13 @@ export class SphericalSimSolver {
     oceanLevel: number
   ): void {
     if (dt <= 0 || this.clearPending) return;
+
+    this.activityTimer = Math.max(0, this.activityTimer - dt);
+    if (this.activityTimer <= 0 && this.activeJobs.length === 0) {
+      // Idle cadence: run 1 cooling step every other frame to maximize 60 FPS headroom
+      this.idleFrameToggle = !this.idleFrameToggle;
+      if (this.idleFrameToggle) return;
+    }
 
     const prevTarget = this.renderer.getRenderTarget();
 
@@ -210,8 +221,8 @@ export class SphericalSimSolver {
       }
     }
 
-    // Sub-step wave PDE when dt is large for CFL stability
-    const subSteps = Math.max(1, Math.min(4, Math.ceil(dt / 0.016)));
+    // Sub-step wave PDE (capped to 2 substeps for 60 FPS budget while maintaining CFL stability)
+    const subSteps = activeJob ? Math.max(1, Math.min(2, Math.ceil(dt / 0.018))) : 1;
     const subDt = dt / subSteps;
 
     for (let s = 0; s < subSteps; s++) {

@@ -1,18 +1,13 @@
 import * as THREE from 'three';
-import { IMPACTOR_COMPOSITIONS } from '../config/presets';
+import { ImpactorMeshFactory, ImpactorVisualRig } from '../effects/ImpactorMeshFactory';
 import { latLonToDir } from '../physics/terrainSampler';
-import {
-  ASTEROID_FRAGMENT_SHADER,
-  ASTEROID_VERTEX_SHADER,
-  ENTRY_PLASMA_FRAGMENT_SHADER,
-  ENTRY_PLASMA_VERTEX_SHADER,
-} from '../shaders/entryPlasmaShader';
-import { ActiveImpactorState, ImpactMetrics, ImpactParameters, PlanetConfig } from '../types/simulation';
+import { ActiveImpactorState, PlanetConfig } from '../types/simulation';
+import { ExoticImpactMetrics, V2ImpactParameters } from '../types/v2Contracts';
 
 export interface ActiveFlight {
   id: number;
-  params: ImpactParameters;
-  metrics: ImpactMetrics;
+  params: V2ImpactParameters;
+  metrics: ExoticImpactMetrics;
   planet: PlanetConfig;
   targetLocalDir: THREE.Vector3;
   downrangeLocalDir: THREE.Vector3;
@@ -28,10 +23,7 @@ export interface ActiveFlight {
 
 export class ImpactorSystem {
   public group: THREE.Group;
-  private asteroidMesh: THREE.Mesh;
-  private asteroidMat: THREE.ShaderMaterial;
-  private plasmaCone: THREE.Mesh;
-  private plasmaMat: THREE.ShaderMaterial;
+  private visualRig: ImpactorVisualRig;
 
   // Fragmentation sparks trailing behind bolide
   private sparkGeom: THREE.BufferGeometry;
@@ -46,44 +38,25 @@ export class ImpactorSystem {
   private flight: ActiveFlight | null = null;
   private nextId = 1;
 
+  // Pre-allocated scratch objects (zero per-frame allocations)
+  private readonly _invPlanet = new THREE.Matrix3();
+  private readonly _sunLocal = new THREE.Vector3();
+  private readonly _tailDir = new THREE.Vector3();
+  private readonly _refUp = new THREE.Vector3();
+  private readonly _t1 = new THREE.Vector3();
+  private readonly _t2 = new THREE.Vector3();
+  private readonly _downrange = new THREE.Vector3();
+  private readonly _incomingFrom = new THREE.Vector3();
+  private readonly _travelDir = new THREE.Vector3();
+  private readonly _yAxis = new THREE.Vector3(0, 1, 0);
+  private readonly _quat = new THREE.Quaternion();
+
   constructor() {
     this.group = new THREE.Group();
     this.group.visible = false;
 
-    const astGeom = new THREE.IcosahedronGeometry(1.0, 4);
-    this.asteroidMat = new THREE.ShaderMaterial({
-      vertexShader: ASTEROID_VERTEX_SHADER,
-      fragmentShader: ASTEROID_FRAGMENT_SHADER,
-      uniforms: {
-        uSeed: { value: 1.7 },
-        uSunDir: { value: new THREE.Vector3(1, 0.2, 0.4).normalize() },
-        uBaseColor: { value: new THREE.Color('#8c7d70') },
-        uTempK: { value: 220.0 },
-        uNoseDirLocal: { value: 1.0 },
-        uTime: { value: 0.0 },
-      },
-    });
-    this.asteroidMesh = new THREE.Mesh(astGeom, this.asteroidMat);
-    this.group.add(this.asteroidMesh);
-
-    // Volumetric bow-shock plasma cone wrapping nose (+Y) and trailing behind (-Y)
-    const coneGeom = new THREE.CylinderGeometry(0.15, 2.2, 2.7, 32, 16, true);
-    coneGeom.translate(0, -0.85, 0); // nose tip around y=+0.5, tail around y=-2.2
-    this.plasmaMat = new THREE.ShaderMaterial({
-      vertexShader: ENTRY_PLASMA_VERTEX_SHADER,
-      fragmentShader: ENTRY_PLASMA_FRAGMENT_SHADER,
-      uniforms: {
-        uTime: { value: 0.0 },
-        uIntensity: { value: 0.0 },
-        uTempK: { value: 5200.0 },
-      },
-      transparent: true,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    this.plasmaCone = new THREE.Mesh(coneGeom, this.plasmaMat);
-    this.group.add(this.plasmaCone);
+    this.visualRig = ImpactorMeshFactory.create();
+    this.group.add(this.visualRig.group);
 
     // Fragmentation ablation sparks in planet-local space
     this.sparkPos = new Float32Array(this.SPARK_COUNT * 3);
@@ -107,68 +80,91 @@ export class ImpactorSystem {
     return this.sparkPoints;
   }
 
-  public launch(params: ImpactParameters, metrics: ImpactMetrics, planet: PlanetConfig): ActiveFlight {
+  public launch(
+    params: V2ImpactParameters,
+    metrics: ExoticImpactMetrics,
+    planet: PlanetConfig
+  ): ActiveFlight {
     const [tx, ty, tz] = latLonToDir(params.targetLat, params.targetLon);
     const targetDir = new THREE.Vector3(tx, ty, tz).normalize();
 
     // Build tangent frame at target
-    const ref = Math.abs(targetDir.y) < 0.99 ? new THREE.Vector3(0, 1, 0) : new THREE.Vector3(1, 0, 0);
-    const t1 = new THREE.Vector3().crossVectors(ref, targetDir).normalize();
-    const t2 = new THREE.Vector3().crossVectors(targetDir, t1).normalize();
+    if (Math.abs(targetDir.y) < 0.99) {
+      this._refUp.set(0, 1, 0);
+    } else {
+      this._refUp.set(1, 0, 0);
+    }
+    this._t1.crossVectors(this._refUp, targetDir).normalize();
+    this._t2.crossVectors(targetDir, this._t1).normalize();
 
-    // Consistent cinematic oblique azimuth (east-northeast / prograde-like sweep)
     const obliqueAzimuth = 0.45;
-    const downrangeDir = t1
-      .clone()
+    this._downrange
+      .copy(this._t1)
       .multiplyScalar(Math.cos(obliqueAzimuth))
-      .addScaledVector(t2, Math.sin(obliqueAzimuth))
+      .addScaledVector(this._t2, Math.sin(obliqueAzimuth))
       .normalize();
+    const downrangeDir = this._downrange.clone();
 
     const thetaRad = (params.entryAngleDeg * Math.PI) / 180;
-    // Impactor comes from uprange (-downrangeDir) + zenith (+targetDir)
-    const incomingFromDir = targetDir
-      .clone()
+    this._incomingFrom
+      .copy(targetDir)
       .multiplyScalar(Math.sin(thetaRad))
       .addScaledVector(downrangeDir, -Math.cos(thetaRad))
       .normalize();
 
     const endAlt = metrics.isAirburst ? 1.0 + metrics.airburstAltitudeKm / planet.radiusKm : 1.001;
-    const startAlt = 1.58; // Start approach from ~0.58 planet radii out for dramatic entry framing
+    const startAlt = params.impactorClass === 'relativistic_needle' ? 1.95 : 1.58;
 
     const endPosLocal = targetDir.clone().multiplyScalar(endAlt);
-    const startPosLocal = endPosLocal.clone().addScaledVector(incomingFromDir, startAlt - 1.0);
+    const startPosLocal = endPosLocal.clone().addScaledVector(this._incomingFrom, startAlt - 1.0);
 
-    // Log-compressed visual asteroid radius so 50m is still visible on Chase Cam while 2800km is colossal
+    // Visual radius scaled cleanly for each class
     const physRatio = params.diameterMeters / (planet.radiusKm * 1000);
-    const visualRadius =
+    let visualRadius =
       physRatio > 0.04
         ? Math.min(0.42, physRatio * 0.52)
         : Math.max(0.0085, 0.0085 + Math.log10(Math.max(10, params.diameterMeters)) * 0.0045);
 
-    const comp = IMPACTOR_COMPOSITIONS[params.compositionId];
-    this.asteroidMat.uniforms.uBaseColor.value.set(comp.color);
-    this.asteroidMat.uniforms.uSeed.value = (this.nextId * 3.17) % 19.0;
-    this.asteroidMat.uniforms.uTempK.value = 220.0;
+    if (params.impactorClass === 'relativistic_needle') {
+      visualRadius = 0.018;
+      this.sparkMat.color.set('#60a5fa');
+    } else if (params.impactorClass === 'comet') {
+      visualRadius = Math.max(0.014, visualRadius * 1.15);
+      this.sparkMat.color.set('#67e8f9');
+    } else if (params.impactorClass === 'kinetic_rod') {
+      visualRadius = Math.max(0.013, visualRadius * 0.95);
+      this.sparkMat.color.set('#fde047');
+    } else {
+      this.sparkMat.color.set('#ffb347');
+    }
+
+    this.visualRig.setClass(params.impactorClass, params.kineticSubType);
 
     // Orient group so +Y points along travel direction
-    const travelDir = endPosLocal.clone().sub(startPosLocal).normalize();
-    const quat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), travelDir);
-    this.group.quaternion.copy(quat);
+    this._travelDir.copy(endPosLocal).sub(startPosLocal).normalize();
+    const approachLocalDir = this._travelDir.clone();
+    this._quat.setFromUnitVectors(this._yAxis, approachLocalDir);
+    this.group.quaternion.copy(this._quat);
     this.group.scale.setScalar(visualRadius);
     this.group.position.copy(startPosLocal);
     this.group.visible = true;
 
-    // Faster velocities produce brisker dramatic approaches (2.6s to 4.4s real time)
-    const durationSec = THREE.MathUtils.clamp(4.4 - (params.velocityKms - 11.2) * 0.025, 2.3, 4.4);
+    let durationSec = THREE.MathUtils.clamp(4.4 - (params.velocityKms - 11.2) * 0.025, 2.2, 4.4);
+    if (params.impactorClass === 'relativistic_needle') {
+      // Near-instantaneous relativistic beam slice across atmosphere
+      durationSec = 0.68;
+    } else if (params.impactorClass === 'comet') {
+      durationSec = THREE.MathUtils.clamp(3.6 - (params.velocityKms - 20) * 0.02, 1.9, 3.6);
+    }
 
     this.flight = {
       id: this.nextId++,
-      params,
+      params: { ...params },
       metrics,
       planet,
       targetLocalDir: targetDir,
       downrangeLocalDir: downrangeDir,
-      approachLocalDir: travelDir,
+      approachLocalDir,
       startPosLocal,
       endPosLocal,
       obliqueAzimuth,
@@ -204,21 +200,25 @@ export class ImpactorSystem {
     entryAudioIntensity: number;
   } {
     // Update sparks
+    let anySparksAlive = false;
     for (let i = 0; i < this.SPARK_COUNT; i++) {
+      const i3 = i * 3;
       if (this.sparkLife[i] > 0) {
+        anySparksAlive = true;
         this.sparkLife[i] -= dt * 1.4;
-        const i3 = i * 3;
         this.sparkPos[i3] += this.sparkVel[i3] * dt;
         this.sparkPos[i3 + 1] += this.sparkVel[i3 + 1] * dt;
         this.sparkPos[i3 + 2] += this.sparkVel[i3 + 2] * dt;
-      } else {
-        const i3 = i * 3;
+      } else if (this.sparkPos[i3] !== 0 || this.sparkPos[i3 + 1] !== 0 || this.sparkPos[i3 + 2] !== 0) {
         this.sparkPos[i3] = 0;
         this.sparkPos[i3 + 1] = 0;
         this.sparkPos[i3 + 2] = 0;
+        anySparksAlive = true;
       }
     }
-    this.sparkGeom.attributes.position.needsUpdate = true;
+    if (anySparksAlive) {
+      this.sparkGeom.attributes.position.needsUpdate = true;
+    }
 
     if (!this.flight || this.flight.finished) {
       return { impactedFlight: null, hudState: null, entryAudioIntensity: 0 };
@@ -227,13 +227,9 @@ export class ImpactorSystem {
     const fl = this.flight;
     fl.progress = Math.min(1, fl.progress + dt / fl.durationSec);
 
-    // Subtle acceleration curve as gravity pulls asteroid in
-    const eased = Math.pow(fl.progress, 1.18);
+    const isRelativistic = fl.params.impactorClass === 'relativistic_needle';
+    const eased = isRelativistic ? fl.progress : Math.pow(fl.progress, 1.18);
     this.group.position.lerpVectors(fl.startPosLocal, fl.endPosLocal, eased);
-
-    // Slow tumble spin on asteroid mesh (not plasma cone!)
-    this.asteroidMesh.rotation.x += dt * 1.4;
-    this.asteroidMesh.rotation.z += dt * 0.9;
 
     const r = this.group.position.length();
     const altitudeKm = Math.max(0, (r - 1.0) * fl.planet.radiusKm);
@@ -243,15 +239,17 @@ export class ImpactorSystem {
     let plasmaIntensity = 0;
     let surfaceTempK = 220;
 
-    if (inAtmosphere) {
+    if (isRelativistic) {
+      plasmaIntensity = fl.progress > 0.15 ? 1.0 : 0.65;
+      surfaceTempK = 9500;
+    } else if (inAtmosphere) {
       const altNorm = Math.max(0, 1 - altitudeKm / entryEnvelopeKm);
       const velFactor = THREE.MathUtils.clamp(fl.params.velocityKms / 25, 0.55, 2.0);
       plasmaIntensity = Math.min(1.0, Math.pow(altNorm, 0.65) * fl.planet.atmosphereDensity * velFactor);
-      surfaceTempK = 1100 + plasmaIntensity * (2800 + fl.params.velocityKms * 65);
+      surfaceTempK = 1100 + plasmaIntensity * (2800 + Math.min(120, fl.params.velocityKms) * 65);
 
-      // Spawn incandescent fragmentation sparks in wake
       const spawnCount = Math.floor(plasmaIntensity * 14);
-      const tailDir = fl.approachLocalDir.clone().negate();
+      this._tailDir.copy(fl.approachLocalDir).negate();
       for (let s = 0; s < spawnCount; s++) {
         const idx = this.sparkCursor;
         this.sparkCursor = (this.sparkCursor + 1) % this.SPARK_COUNT;
@@ -262,24 +260,20 @@ export class ImpactorSystem {
         this.sparkPos[i3 + 2] = this.group.position.z + (Math.random() - 0.5) * jitter;
 
         const spd = 0.06 + Math.random() * 0.14;
-        this.sparkVel[i3] = tailDir.x * spd + (Math.random() - 0.5) * 0.05;
-        this.sparkVel[i3 + 1] = tailDir.y * spd + (Math.random() - 0.5) * 0.05;
-        this.sparkVel[i3 + 2] = tailDir.z * spd + (Math.random() - 0.5) * 0.05;
+        this.sparkVel[i3] = this._tailDir.x * spd + (Math.random() - 0.5) * 0.05;
+        this.sparkVel[i3 + 1] = this._tailDir.y * spd + (Math.random() - 0.5) * 0.05;
+        this.sparkVel[i3 + 2] = this._tailDir.z * spd + (Math.random() - 0.5) * 0.05;
         this.sparkLife[idx] = 0.5 + Math.random() * 0.7;
       }
+      this.sparkGeom.attributes.position.needsUpdate = true;
     }
 
-    // Transform sunDir into planet-local space for asteroid shader
-    const invPlanet = new THREE.Matrix3().setFromMatrix4(planetWorldMatrix).transpose();
-    const sunLocal = sunDirWorld.clone().applyMatrix3(invPlanet).normalize();
-    this.asteroidMat.uniforms.uSunDir.value.copy(sunLocal);
-    this.asteroidMat.uniforms.uTempK.value = surfaceTempK;
-    this.asteroidMat.uniforms.uTime.value = elapsedTime;
+    // Transform sunDir into planet-local space
+    this._invPlanet.setFromMatrix4(planetWorldMatrix).transpose();
+    this._sunLocal.copy(sunDirWorld).applyMatrix3(this._invPlanet).normalize();
 
-    this.plasmaMat.uniforms.uTime.value = elapsedTime;
-    this.plasmaMat.uniforms.uIntensity.value = plasmaIntensity;
-    this.plasmaMat.uniforms.uTempK.value = Math.max(3800, surfaceTempK * 1.35);
-    this.plasmaCone.visible = plasmaIntensity > 0.01;
+    const isFlash = fl.progress >= 0.96;
+    this.visualRig.update(dt, elapsedTime, this._sunLocal, plasmaIntensity, surfaceTempK, isFlash);
 
     let impactedFlight: ActiveFlight | null = null;
     if (fl.progress >= 1) {
@@ -295,7 +289,7 @@ export class ImpactorSystem {
         ? fl.metrics.isAirburst
           ? 'airburst'
           : 'impacted'
-        : inAtmosphere
+        : inAtmosphere || isRelativistic
           ? 'entry'
           : 'approaching',
       altitudeKm,
@@ -317,10 +311,7 @@ export class ImpactorSystem {
   }
 
   public dispose(): void {
-    this.asteroidMesh.geometry.dispose();
-    this.asteroidMat.dispose();
-    this.plasmaCone.geometry.dispose();
-    this.plasmaMat.dispose();
+    this.visualRig.dispose();
     this.sparkGeom.dispose();
     this.sparkMat.dispose();
   }

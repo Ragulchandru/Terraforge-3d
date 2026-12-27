@@ -5,6 +5,7 @@ ${NOISE_GLSL}
 
 uniform sampler2D uWaveSim;
 uniform float uTime;
+uniform float uOblateFlattening;
 
 varying vec3 vObjPos;
 varying vec3 vWorldPos;
@@ -17,12 +18,17 @@ void main() {
 
   // Mach-stem shock collar slightly domes upward at blast edge
   float collarLift = sin(clamp(cleared, 0.0, 1.0) * PI) * 0.012;
-  vec3 pos = dir * (1.016 + collarLift);
+  vec3 oblateScale = vec3(
+    1.0 + uOblateFlattening * 0.35,
+    1.0 - uOblateFlattening * 0.65,
+    1.0 + uOblateFlattening * 0.35
+  );
+  vec3 pos = dir * (1.016 + collarLift) * oblateScale;
 
   vObjPos = dir;
   vec4 wp = modelMatrix * vec4(pos, 1.0);
   vWorldPos = wp.xyz;
-  vWorldNormal = normalize(mat3(modelMatrix) * dir);
+  vWorldNormal = normalize(mat3(modelMatrix) * normalize(dir / oblateScale));
 
   gl_Position = projectionMatrix * viewMatrix * wp;
 }
@@ -33,11 +39,14 @@ ${NOISE_GLSL}
 
 uniform sampler2D uWaveSim;
 uniform sampler2D uCrustSim;
+uniform sampler2D uCloudsTex;
+uniform float uUseCloudTex;
 uniform vec3 uSunDir;
 uniform float uTime;
 uniform float uCloudOffset;
 uniform float uGlobalAsh;
 uniform float uEnabled;
+uniform float uCoriolisIntensity;
 
 varying vec3 vObjPos;
 varying vec3 vWorldPos;
@@ -73,14 +82,27 @@ void main() {
   vec3 gradDir = normalize(T * (cT - cleared) + B * (cB - cleared) + 1e-5);
   cd = normalize(cd - gradDir * cleared * 0.055);
 
-  vec3 swirl = vec3(
-    fbm(cd * 2.4 + vec3(0.0, uTime * 0.003, 0.0), 3),
-    fbm(cd * 2.4 + vec3(5.2, 1.3, 2.8), 3),
-    fbm(cd * 2.4 + vec3(2.1, 7.4, 6.1), 3)
-  );
-  float n = fbm(cd * 3.1 + swirl * 0.85, 5);
-  float detail = fbm(cd * 11.0 + swirl * 1.4, 3) * 0.18;
-  float baseCloud = smoothstep(0.03, 0.54, n + detail + 0.07 * sin(cd.y * 8.0));
+  float baseCloud = 0.0;
+  float cloudDetail = 0.0;
+  if (uUseCloudTex > 0.5) {
+    vec2 cUV = dirToEquirectUV(cd);
+    vec2 dxC = dFdx(cUV);
+    if (abs(dxC.x) > 0.5) dxC.x -= sign(dxC.x);
+    vec2 dyC = dFdy(cUV);
+    if (abs(dyC.x) > 0.5) dyC.x -= sign(dyC.x);
+    // Add subtle Coriolis banding when hyper-spinning
+    if (uCoriolisIntensity > 1.05) {
+      float cori = (uCoriolisIntensity - 1.0) * 0.08;
+      cUV.x += sin(dir.y * 16.0 - uTime * 0.8) * cori;
+    }
+    float texC = textureGrad(uCloudsTex, cUV, dxC, dyC).r;
+    baseCloud = smoothstep(0.12, 0.85, texC);
+    cloudDetail = texC * 0.4;
+  } else {
+    float n = fbm(cd * 3.1 + vec3(0.0, uTime * 0.003, 0.0), 3);
+    baseCloud = smoothstep(0.03, 0.54, n + 0.07 * sin(cd.y * 8.0));
+    cloudDetail = n * 0.35;
+  }
 
   // Cleared blast zone blows clouds away; Mach collar piles dense compressed vapor at wavefront
   float density = baseCloud * clamp(1.0 - cleared * 1.25, 0.0, 1.0);
@@ -88,7 +110,7 @@ void main() {
 
   // Stratospheric soot/ash haze veil
   float ashVeil = clamp(ash * 0.65 + uGlobalAsh * 0.4, 0.0, 0.72);
-  density = max(density, ashVeil * (0.6 + 0.4 * (fbm(dir * 5.0 + vec3(uTime * 0.01), 3) * 0.5 + 0.5)));
+  density = max(density, ashVeil * (0.6 + 0.4 * (snoise(dir * 5.0 + vec3(uTime * 0.01)) * 0.5 + 0.5)));
 
   if (density < 0.01) discard;
 
@@ -99,18 +121,17 @@ void main() {
   float terminator = exp(-pow((sunDot + 0.02) / 0.14, 2.0));
 
   vec3 cloudColor = mix(vec3(0.86, 0.90, 0.95), vec3(0.98, 0.46, 0.20), terminator * 0.78);
-  // Subtle volumetric internal cloud shading
-  float cloudShade = 0.72 + 0.28 * smoothstep(-0.1, 0.5, n + detail);
+  float cloudShade = 0.74 + 0.26 * clamp(cloudDetail, 0.0, 1.0);
   cloudColor *= cloudShade;
 
   // Tint clouds with dark brown-charcoal soot when global ash rises
   vec3 ashColor = vec3(0.16, 0.13, 0.11);
   cloudColor = mix(cloudColor, ashColor, clamp(ash + uGlobalAsh * 0.7, 0.0, 0.88));
 
-  // Lit from below by incandescent crater magma!
-  vec3 magmaUnderlight = blackbodyColor(thermalK + 288.0) * 0.55;
+  // Lit from below by incandescent crater magma (capped for anti-whiteout)
+  vec3 magmaUnderlight = min(blackbodyColor(thermalK + 288.0) * 0.45, vec3(1.6));
   // Glowing Mach-stem shock compression flash
-  vec3 machGlow = vec3(1.0, 0.82, 0.58) * machCollar * 1.55;
+  vec3 machGlow = vec3(1.0, 0.82, 0.58) * machCollar * 1.15;
 
   vec3 finalCol = cloudColor * (0.025 + day * 0.88) + magmaUnderlight + machGlow;
   float alpha = clamp(density * 0.76, 0.0, 0.92);

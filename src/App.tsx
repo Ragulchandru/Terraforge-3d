@@ -1,31 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Eye } from 'lucide-react';
-import { BottomBar } from './components/BottomBar';
-import { ControlPanel } from './components/ControlPanel';
-import { TelemetryPanel } from './components/TelemetryPanel';
-import { FAMOUS_SCENARIOS, PLANET_PRESETS } from './config/presets';
-import { HoverInfo, TerraforgeEngine } from './engine/TerraforgeEngine';
-import { computeImpactMetrics } from './physics/impactPhysics';
-import { formatLatLon } from './physics/terrainSampler';
+import { MissionControlV2, MissionControlV2HoverInfo } from './components/MissionControlV2';
+import { FAMOUS_SCENARIOS } from './config/presets';
+import { WORLD_CITIES } from './earth/cityDatabase';
+import { TerraforgeEngine } from './engine/TerraforgeEngine';
+import {
+  computeExoticImpactMetrics,
+  getImpactorClassDefaults,
+} from './physics/exoticImpactors';
+import { QualityTier, ImpactScenario } from './types/simulation';
 import {
   CameraMode,
-  ImpactParameters,
-  ImpactScenario,
-  QualityTier,
-  SimulationHUDState,
-} from './types/simulation';
+  CityTarget,
+  DEFAULT_ROTATION_LAB_STATE,
+  LabMode,
+  PipViewMode,
+  RotationPresetId,
+  V2HUDState,
+  V2ImpactParameters,
+} from './types/v2Contracts';
 
-const INITIAL_PARAMS: ImpactParameters = {
+const DEFAULT_CITY =
+  WORLD_CITIES.find((c) => c.id === 'chennai') ?? WORLD_CITIES[0] ?? null;
+
+const INITIAL_PARAMS: V2ImpactParameters = {
   planetId: FAMOUS_SCENARIOS[0].planetId,
   diameterMeters: FAMOUS_SCENARIOS[0].diameterMeters,
   compositionId: FAMOUS_SCENARIOS[0].compositionId,
   velocityKms: FAMOUS_SCENARIOS[0].velocityKms,
   entryAngleDeg: FAMOUS_SCENARIOS[0].entryAngleDeg,
-  targetLat: FAMOUS_SCENARIOS[0].targetLat,
-  targetLon: FAMOUS_SCENARIOS[0].targetLon,
+  targetLat: DEFAULT_CITY ? DEFAULT_CITY.lat : FAMOUS_SCENARIOS[0].targetLat,
+  targetLon: DEFAULT_CITY ? DEFAULT_CITY.lon : FAMOUS_SCENARIOS[0].targetLon,
+  impactorClass: 'asteroid',
+  kineticSubType: 'tungsten_rod',
+  relativisticBeta: 0.9999,
+  rocheBodyDensityKgM3: 3340,
+  selectedCity: DEFAULT_CITY,
 };
 
-const INITIAL_HUD: SimulationHUDState = {
+const INITIAL_HUD: V2HUDState = {
   fps: 60,
   simTimeSec: 0,
   timeScale: 1,
@@ -44,40 +56,56 @@ const INITIAL_HUD: SimulationHUDState = {
   blackoutPercent: 0,
   planetaryShatterFactor: 0,
   lastImpactTimestamp: 0,
+  labMode: 'impact',
+  impactorClass: 'asteroid',
+  kineticSubType: 'tungsten_rod',
+  bordersEnabled: true,
+  selectedCity: DEFAULT_CITY,
+  rotationState: { ...DEFAULT_ROTATION_LAB_STATE },
+  pipMode: 'off',
+  activeStage: 'space',
+  stageBlend: 0,
+  autoDirectorShotLabel: 'Space Orbit',
+  rocheProgress: 0,
+  customVideoName: null,
 };
 
 export default function App() {
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const pipCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<TerraforgeEngine | null>(null);
 
-  const [params, setParams] = useState<ImpactParameters>(INITIAL_PARAMS);
-  const [hud, setHud] = useState<SimulationHUDState>(INITIAL_HUD);
+  const [params, setParams] = useState<V2ImpactParameters>(INITIAL_PARAMS);
+  const [hud, setHud] = useState<V2HUDState>(INITIAL_HUD);
   const [hudHidden, setHudHidden] = useState(false);
-  const [leftCollapsed, setLeftCollapsed] = useState(false);
-  const [rightCollapsed, setRightCollapsed] = useState(false);
-  const [hoverInfo, setHoverInfo] = useState<HoverInfo | null>(null);
+  const [hoverInfo, setHoverInfo] = useState<MissionControlV2HoverInfo | null>(null);
+  const [syncPlaySignal, setSyncPlaySignal] = useState(0);
 
-  const metrics = useMemo(() => computeImpactMetrics(params), [params]);
-  const planetConfig = PLANET_PRESETS[params.planetId];
+  const metrics = useMemo(() => computeExoticImpactMetrics(params), [params]);
 
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
 
     const engine = new TerraforgeEngine(container, INITIAL_PARAMS, {
-      onHudUpdate: (nextHud) => setHud(nextHud),
-      onTargetSelect: (lat, lon) =>
+      onHudUpdate: (nextHud) =>
+        setHud((prev) => ({
+          ...nextHud,
+          hudHidden: prev.hudHidden,
+        })),
+      onTargetSelect: (lat, lon, city) =>
         setParams((prev) => ({
           ...prev,
           targetLat: Number(lat.toFixed(2)),
           targetLon: Number(lon.toFixed(2)),
+          selectedCity: city,
         })),
       onHoverUpdate: (info) => setHoverInfo(info),
     });
 
     engineRef.current = engine;
 
-    // Expose clean diagnostic API for automated testing & inspection
+    // Expose clean diagnostic API for automated QA & inspection
     (window as unknown as Record<string, unknown>).__TERRAFORGE__ = {
       getEngine: () => engine,
       getHud: () => hud,
@@ -93,8 +121,59 @@ export default function App() {
     engineRef.current?.updateParameters(params);
   }, [params]);
 
+  // Keep PiP canvas ref wired to engine when PiP mode or HUD visibility changes
+  useEffect(() => {
+    engineRef.current?.setPipTarget(pipCanvasRef.current, hud.pipMode);
+  }, [hud.pipMode, hudHidden]);
+
+  const handleChangeParams = useCallback((next: V2ImpactParameters) => {
+    setParams((prev) => {
+      if (
+        next.impactorClass !== prev.impactorClass ||
+        next.kineticSubType !== prev.kineticSubType
+      ) {
+        const defs = getImpactorClassDefaults(next.impactorClass, next.kineticSubType);
+        return {
+          ...next,
+          diameterMeters: defs.diameterMeters,
+          velocityKms: defs.velocityKms,
+          compositionId: defs.compositionId,
+          entryAngleDeg: defs.entryAngleDeg,
+          relativisticBeta: defs.relativisticBeta,
+          rocheBodyDensityKgM3: defs.rocheBodyDensityKgM3,
+        };
+      }
+      return next;
+    });
+  }, []);
+
+  const handleChangeLabMode = useCallback((mode: LabMode) => {
+    engineRef.current?.setLabMode(mode);
+    setHud((prev) => ({ ...prev, labMode: mode }));
+  }, []);
+
+  const handleSelectCity = useCallback((city: CityTarget) => {
+    engineRef.current?.selectCity(city);
+    setParams((prev) => ({
+      ...prev,
+      planetId: 'earth',
+      targetLat: city.lat,
+      targetLon: city.lon,
+      selectedCity: city,
+    }));
+  }, []);
+
+  const handleToggleBorders = useCallback(() => {
+    setHud((prev) => {
+      const next = !prev.bordersEnabled;
+      engineRef.current?.setBordersEnabled(next);
+      return { ...prev, bordersEnabled: next };
+    });
+  }, []);
+
   const handleLaunch = useCallback(() => {
     engineRef.current?.launchImpact();
+    setSyncPlaySignal((s) => s + 1);
   }, []);
 
   const handleReset = useCallback(() => {
@@ -102,7 +181,8 @@ export default function App() {
   }, []);
 
   const handleSelectScenario = useCallback((sc: ImpactScenario) => {
-    setParams({
+    setParams((prev) => ({
+      ...prev,
       planetId: sc.planetId,
       diameterMeters: sc.diameterMeters,
       compositionId: sc.compositionId,
@@ -110,7 +190,33 @@ export default function App() {
       entryAngleDeg: sc.entryAngleDeg,
       targetLat: sc.targetLat,
       targetLon: sc.targetLon,
-    });
+      impactorClass: sc.compositionId === 'ice' ? 'comet' : 'asteroid',
+      selectedCity: null,
+    }));
+  }, []);
+
+  const handleSelectRotationPreset = useCallback((preset: RotationPresetId) => {
+    engineRef.current?.setRotationPreset(preset);
+    if (preset === 'sudden_stop') {
+      setSyncPlaySignal((s) => s + 1);
+    }
+  }, []);
+
+  const handleChangeSpinMultiplier = useCallback((mult: number) => {
+    engineRef.current?.setSpinMultiplier(mult);
+  }, []);
+
+  const handleChangeEvolutionYears = useCallback((years: number) => {
+    engineRef.current?.setEvolutionYears(years);
+  }, []);
+
+  const handleViewCityStreetPov = useCallback(() => {
+    engineRef.current?.setCameraMode('street_pov');
+    setHud((prev) => ({ ...prev, cameraMode: 'street_pov' }));
+  }, []);
+
+  const handleResetRotation = useCallback(() => {
+    engineRef.current?.resetRotationLab();
   }, []);
 
   const handleCameraMode = useCallback((mode: CameraMode) => {
@@ -138,11 +244,26 @@ export default function App() {
 
   const handleToggleRecording = useCallback(() => {
     engineRef.current?.toggleRecording();
+    setSyncPlaySignal((s) => s + 1);
   }, []);
 
   const handleToggleMute = useCallback(() => {
     const muted = engineRef.current?.toggleMute() ?? false;
     setHud((prev) => ({ ...prev, muted }));
+  }, []);
+
+  const handleToggleHud = useCallback(() => {
+    setHudHidden((v) => !v);
+  }, []);
+
+  const handleChangePipMode = useCallback((mode: PipViewMode) => {
+    engineRef.current?.setPipTarget(pipCanvasRef.current, mode);
+    setHud((prev) => ({ ...prev, pipMode: mode }));
+  }, []);
+
+  const handleCustomVideoLoaded = useCallback((name: string | null) => {
+    engineRef.current?.setCustomVideoName(name);
+    setHud((prev) => ({ ...prev, customVideoName: name }));
   }, []);
 
   // Global Keyboard Shortcuts: Space (Launch), H (HUD), R (Record), P (Pause)
@@ -166,104 +287,46 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [handleLaunch, handleToggleRecording, handleTogglePause]);
 
+  const effectiveHud: V2HUDState = useMemo(
+    () => ({ ...hud, hudHidden }),
+    [hud, hudHidden]
+  );
+
   return (
     <div className="relative h-screen w-screen overflow-hidden bg-black">
       {/* Fullscreen WebGL2 Viewport */}
       <div ref={mountRef} className="absolute inset-0 h-full w-full cursor-crosshair" />
 
-      {/* Top Mission Header */}
-      {!hudHidden && (
-        <header className="pointer-events-none fixed inset-x-0 top-0 z-20 flex items-center justify-between px-5 py-3.5">
-          <div className="pointer-events-auto flex items-center gap-3 rounded-2xl border border-slate-700/50 bg-slate-950/70 px-4 py-2 backdrop-blur-xl">
-            <div className="h-2.5 w-2.5 rounded-full bg-orange-500 shadow-[0_0_12px_rgba(249,115,22,0.9)]" />
-            <div>
-              <div className="flex items-center gap-2">
-                <h1 className="text-sm font-bold tracking-widest text-slate-100 uppercase">
-                  TERRAFORGE 3D
-                </h1>
-                <span className="rounded bg-sky-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-sky-300 ring-1 ring-sky-400/30">
-                  WEBGL2 GPGPU
-                </span>
-              </div>
-              <p className="text-[11px] text-slate-400">
-                {planetConfig.name} · {planetConfig.subtitle}
-              </p>
-            </div>
-          </div>
-
-          {/* Live Cursor Geolocation Pill */}
-          <div className="flex items-center gap-2">
-            {hoverInfo && (
-              <div className="rounded-xl border border-slate-700/50 bg-slate-950/72 px-3.5 py-1.5 font-mono text-[11px] text-slate-200 backdrop-blur-xl">
-                <span className="text-slate-400">CURSOR: </span>
-                <span>{formatLatLon(hoverInfo.lat, hoverInfo.lon)}</span>
-                <span className="mx-2 text-slate-600">|</span>
-                <span
-                  className={
-                    hoverInfo.terrain === 'OCEAN' ? 'text-sky-300 font-semibold' : 'text-emerald-300 font-semibold'
-                  }
-                >
-                  {hoverInfo.terrain}
-                </span>
-              </div>
-            )}
-
-            {hud.isRecording && (
-              <div className="flex items-center gap-2 rounded-xl border border-red-500/60 bg-red-950/80 px-3 py-1.5 font-mono text-[11px] font-semibold text-red-200 backdrop-blur-xl">
-                <span className="h-2 w-2 rounded-full bg-red-500 animate-ping" />
-                <span>
-                  60FPS LOCK · {hud.recordingSeconds.toFixed(1)}s ({hud.recordingFrames}f)
-                </span>
-              </div>
-            )}
-          </div>
-        </header>
-      )}
-
-      {/* Left Control Panel & Right Telemetry Panel */}
-      {!hudHidden && (
-        <>
-          <ControlPanel
-            params={params}
-            metrics={metrics}
-            collapsed={leftCollapsed}
-            onToggleCollapse={() => setLeftCollapsed((v) => !v)}
-            onChangeParams={setParams}
-            onSelectScenario={handleSelectScenario}
-            onLaunch={handleLaunch}
-            onReset={handleReset}
-          />
-
-          <TelemetryPanel
-            metrics={metrics}
-            hud={hud}
-            collapsed={rightCollapsed}
-            onToggleCollapse={() => setRightCollapsed((v) => !v)}
-          />
-
-          <BottomBar
-            hud={hud}
-            onCameraMode={handleCameraMode}
-            onTimeScale={handleTimeScale}
-            onTogglePause={handleTogglePause}
-            onQualityTier={handleQualityTier}
-            onToggleRecording={handleToggleRecording}
-            onToggleMute={handleToggleMute}
-            onHideHud={() => setHudHidden(true)}
-          />
-        </>
-      )}
-
-      {/* Minimal Floating Restore HUD Pill when hidden */}
-      {hudHidden && (
-        <button
-          onClick={() => setHudHidden(false)}
-          className="fixed bottom-4 right-4 z-30 flex items-center gap-1.5 rounded-xl border border-slate-700/50 bg-slate-950/60 px-3 py-1.5 text-xs text-slate-300 backdrop-blur-md transition hover:border-sky-400/60 hover:text-white"
-        >
-          <Eye className="h-3.5 w-3.5" />
-          <span>Show HUD (H)</span>
-        </button>
-      )}
+      <MissionControlV2
+        params={params}
+        metrics={metrics}
+        hud={effectiveHud}
+        cities={WORLD_CITIES}
+        hoverInfo={hoverInfo}
+        pipCanvasRef={pipCanvasRef}
+        syncPlaySignal={syncPlaySignal}
+        onChangeLabMode={handleChangeLabMode}
+        onChangeParams={handleChangeParams}
+        onSelectScenario={handleSelectScenario}
+        onSelectCity={handleSelectCity}
+        onToggleBorders={handleToggleBorders}
+        onLaunch={handleLaunch}
+        onReset={handleReset}
+        onSelectRotationPreset={handleSelectRotationPreset}
+        onChangeSpinMultiplier={handleChangeSpinMultiplier}
+        onChangeEvolutionYears={handleChangeEvolutionYears}
+        onViewCityStreetPov={handleViewCityStreetPov}
+        onResetRotation={handleResetRotation}
+        onCameraMode={handleCameraMode}
+        onTimeScale={handleTimeScale}
+        onTogglePause={handleTogglePause}
+        onQualityTier={handleQualityTier}
+        onToggleRecording={handleToggleRecording}
+        onToggleMute={handleToggleMute}
+        onToggleHud={handleToggleHud}
+        onChangePipMode={handleChangePipMode}
+        onCustomVideoLoaded={handleCustomVideoLoaded}
+      />
     </div>
   );
 }

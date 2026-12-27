@@ -37,7 +37,8 @@ void main() {
   vec3 col = mix(uColorHot, uColorCool, smoothstep(0.0, 0.55, uProgress));
 
   float alpha = (0.04 + 0.72 * fresnel) * (0.65 + 0.35 * noise) * fade * uIntensity;
-  gl_FragColor = vec4(col * alpha * 1.35, clamp(alpha, 0.0, 0.68));
+  vec3 outCol = min(col * alpha * 1.05, vec3(1.45));
+  gl_FragColor = vec4(outCol, clamp(alpha, 0.0, 0.62));
 }
 `;
 
@@ -84,16 +85,17 @@ void main() {
   float edge = pow(max(dot(normalize(vNormal), normalize(vViewDir)), 0.0), 0.9);
 
   // Temperature cools rapidly as fireball expands into billowing pyroclastic cloud
-  float currentTemp = clamp(mix(uPeakTempK, 850.0, pow(uProgress, 0.38)), 850.0, 3400.0) * (0.62 + 0.48 * turb);
-  vec3 fire = blackbodyColor(currentTemp) * 0.44;
-  vec3 smoke = vec3(0.11, 0.09, 0.08) * (0.45 + 0.55 * turb);
+  float currentTemp = clamp(mix(uPeakTempK, 850.0, pow(uProgress, 0.38)), 850.0, 3200.0) * (0.62 + 0.48 * turb);
+  vec3 fire = min(blackbodyColor(currentTemp) * 0.38, vec3(1.85));
+  vec3 smoke = vec3(0.09, 0.075, 0.07) * (0.45 + 0.55 * turb);
 
-  float smokeMix = smoothstep(0.08, 0.42, uProgress + (1.0 - turb) * 0.25);
+  float smokeMix = smoothstep(0.06, 0.38, uProgress + (1.0 - turb) * 0.25);
   vec3 col = mix(fire, smoke, smokeMix);
   // Glowing ember cracks inside smoke plume
-  col += fire * pow(turb, 3.2) * (1.0 - uProgress) * 0.75;
+  col += fire * pow(turb, 3.2) * (1.0 - uProgress) * 0.55;
+  col = min(col, vec3(2.1));
 
-  float alpha = edge * lifeFade * mix(0.82, 0.48, smokeMix);
+  float alpha = edge * lifeFade * mix(0.84, 0.56, smokeMix);
   gl_FragColor = vec4(col, clamp(alpha, 0.0, 0.78));
 }
 `;
